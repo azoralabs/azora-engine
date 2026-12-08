@@ -26,7 +26,7 @@
 #     runtime/include/azora_runtime.h    native ABI reference
 #     native/macos/libazora_runtime.dylib
 #     tools/{build.sh,azon.py,azpm.py}   project build tool + package resolver
-#     tools/azorac/lib/*.jar             bundled Azora compiler CLI
+#     tools/azorac/azora                 bundled Azora compiler
 #     templates/{app,game}/              project templates
 #
 # Also produces dist/azora-engine-<version>.azlib (a zip) for distribution.
@@ -61,17 +61,17 @@ if [ ! -d "$AZORA_LANG_DIR" ]; then
     echo "error: azora-lang repository not found at $AZORA_LANG_DIR (use --azora-lang)" >&2
     exit 1
 fi
-(cd "$AZORA_LANG_DIR" && ./gradlew :app:installDist -q)
-AZORAC_LIB="$AZORA_LANG_DIR/app/build/install/azora/lib"
-if [ ! -d "$AZORAC_LIB" ]; then
-    echo "error: azora compiler distribution missing at $AZORAC_LIB" >&2
+(cd "$AZORA_LANG_DIR" && ./build.sh release >/dev/null)
+AZORAC="$AZORA_LANG_DIR/build/release/azora"
+if [ ! -x "$AZORAC" ]; then
+    echo "error: azora compiler missing at $AZORAC" >&2
     exit 1
 fi
 echo "  ✓ azora compiler"
 
 # ── 3. Assemble the bundle ───────────────────────────────────────────────
 rm -rf "$DIST"
-mkdir -p "$DIST/packages" "$DIST/native/macos" "$DIST/tools/azorac/lib" \
+mkdir -p "$DIST/packages" "$DIST/native/macos" "$DIST/tools/azorac" \
          "$DIST/runtime/include" "$DIST/templates" "$DIST/materials"
 
 cp "$ROOT_DIR/library.json" "$DIST/"
@@ -80,14 +80,7 @@ cp "$ROOT_DIR/workspace.azon" "$DIST/"
 cp -R "$ROOT_DIR/packages/." "$DIST/packages/"
 cp "$ROOT_DIR/runtime/include/azora_runtime.h" "$DIST/runtime/include/"
 cp "$ROOT_DIR/tools/build.sh" "$ROOT_DIR/tools/shader-cook.sh" "$ROOT_DIR/tools/azon.py" "$ROOT_DIR/tools/azpm.py" "$DIST/tools/"
-# The compiler's LLVM backend is pure text generation (clang assembles the IR),
-# so the huge llvm/javacpp binding jars are not needed at runtime.
-for jar in "$AZORAC_LIB/"*.jar; do
-    case "$(basename "$jar")" in
-        llvm-*|javacpp-*) ;;
-        *) cp "$jar" "$DIST/tools/azorac/lib/" ;;
-    esac
-done
+cp "$AZORAC" "$DIST/tools/azorac/azora"
 cp -R "$ROOT_DIR/templates/." "$DIST/templates/"
 cp -R "$ROOT_DIR/materials/." "$DIST/materials/"
 cp "$ROOT_DIR/tools/import-standard-materials.sh" "$DIST/tools/"

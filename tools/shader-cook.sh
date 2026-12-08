@@ -20,13 +20,8 @@ compiler() {
     if [ -n "${AZORA_SHADER_COMPILER_BIN:-}" ]; then
         "$AZORA_SHADER_COMPILER_BIN" "$@"
     elif [ "$NATIVE_SHADERS" = 1 ]; then
-        # The native compiler that builds the game: a quarter of a second a
-        # shader, where starting the bundled compiler's JVM took a second.
+        # The compiler that builds the game: a quarter of a second a shader.
         "$AZORA_COMPILER_BIN" "$@"
-    elif [ -f "$ENGINE/tools/azorac/lib/app.jar" ]; then
-        local java=java
-        if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/java" ]; then java="$JAVA_HOME/bin/java"; fi
-        "$java" -cp "$ENGINE/tools/azorac/lib/*" dev.azora.lang.MainKt "$@"
     else
         "${AZORA_COMPILER_BIN:-azora}" "$@"
     fi
@@ -93,8 +88,6 @@ if [ -n "${AZORA_SHADER_COMPILER_BIN:-}" ]; then
     COMPILER_STAMP="$AZORA_SHADER_COMPILER_BIN"
 elif [ "$NATIVE_SHADERS" = 1 ]; then
     COMPILER_STAMP="$AZORA_COMPILER_BIN"
-elif [ -f "$ENGINE/tools/azorac/lib/compiler-desktop.jar" ]; then
-    COMPILER_STAMP="$ENGINE/tools/azorac/lib/compiler-desktop.jar"
 fi
 
 # Each library is made again only when its own source, a shader module it

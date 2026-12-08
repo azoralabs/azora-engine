@@ -41,14 +41,15 @@ func countOf(cursor: QueryCursor&): std::Int = cursor.count()
 func main() {
     var world: World = .()
 
-    var positions = storageOf<Position>(world)
-    var frozen = storageOf<Frozen>(world)
-    var tagged = storageOf<Tagged>(world)
-
     fin a = world.spawn()
     fin b = world.spawn()
     fin c = world.spawn()
     fin d = world.spawn()
+
+    // The rows go into storages the test owns, handed to the world below.
+    var positions: Storage<Position> = .([], [], [], [], 0)
+    var frozen: Storage<Frozen> = .([], [], [], [], 0)
+    var tagged: Storage<Tagged> = .([], [], [], [], 0)
 
     // All four carry a Position.
     storageInsert<Position>(positions, a, .(1))
@@ -64,14 +65,16 @@ func main() {
     storageInsert<Tagged>(tagged, a, .(100))
     storageInsert<Tagged>(tagged, b, .(200))
 
-    // Each answers whether it *replaced* a registration, and each does: asking
-    // for a storage is what creates it, so `storageOf` above already put these
-    // in the world and registering them again puts the same ones back. The
-    // values are read rather than discarded because an `inline func` only folds
-    // its `T.typeName` where its result is bound.
-    fin p = registerStorage<Position>(world, positions)
-    fin f = registerStorage<Frozen>(world, frozen)
-    fin t = registerStorage<Tagged>(world, tagged)
+    // Asking for a writable storage is what creates one, so the world already
+    // holds an empty storage of each type when the filled ones are registered.
+    ensureStorage<Position>(world)
+    ensureStorage<Frozen>(world)
+    ensureStorage<Tagged>(world)
+
+    // Each answers whether it *replaced* a registration, and each does.
+    fin p = registerStorage<Position>(world, take positions)
+    fin f = registerStorage<Frozen>(world, take frozen)
+    fin t = registerStorage<Tagged>(world, take tagged)
     println("replacedAnything=${p || f || t}")
 
     var all = QueryOf<Position>::provide(world)

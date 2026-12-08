@@ -180,15 +180,13 @@ packages + `workspace.azon`, the `azpm` resolver and all project templates.
 ## Native Studio target
 
 Studio and Launcher must be written in Azora and compiled through LLVM, with no
-JAR/JVM dependency in the installed applications or their bundled compiler and
-language services. The current Kotlin/Compose Studio and the JVM compiler bundle
-below are development prototypes/bootstrap tools. Their successful builds do not
-qualify the native product. See the sibling Studio's
-[NATIVE_ARCHITECTURE.md](../azora-studio/NATIVE_ARCHITECTURE.md).
+virtual-machine dependency in the installed applications or their bundled
+compiler and language services. The earlier Studio prototype is a development
+tool; its successful builds do not qualify the native product. See the sibling
+Studio's [NATIVE_ARCHITECTURE.md](../azora-studio/NATIVE_ARCHITECTURE.md).
 
-`tools/build.sh` accepts `AZORA_COMPILER_BIN` to select a native compiler without
-requiring Java. The current Kotlin compiler can also use that override during
-development; selecting it does not make the toolchain native.
+`tools/build.sh` compiles with the compiler `AZORA_COMPILER_BIN` names, else an
+installed bundle's own (`tools/azorac/azora`), else the `azora` on the PATH.
 
 ## Legacy Studio prototype integration
 

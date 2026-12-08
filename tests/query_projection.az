@@ -35,8 +35,10 @@ import engine.ecs
 
 func main() {
     var world: World = .()
-    var tags = storageOf<Marker>(world)
-    var paints = storageOf<Paint>(world)
+
+    // The rows go into storages the test owns, handed to the world below.
+    var tags: Storage<Marker> = .([], [], [], [], 0)
+    var paints: Storage<Paint> = .([], [], [], [], 0)
 
     fin a = world.spawn()
     fin b = world.spawn()
@@ -45,8 +47,12 @@ func main() {
     storageInsert<Paint>(paints, a, .(0.0))
     storageInsert<Paint>(paints, b, .(0.0))
 
-    fin t = registerStorage<Marker>(world, tags)
-    fin p = registerStorage<Paint>(world, paints)
+    // Asking for a writable storage is what creates one, so registering the
+    // filled ones replaces the empty storages made here.
+    ensureStorage<Marker>(world)
+    ensureStorage<Paint>(world)
+    fin t = registerStorage<Marker>(world, take tags)
+    fin p = registerStorage<Paint>(world, take paints)
     println("replacedAnything=${t || p}")
 
     // `for row in q` - the row is a tuple, entity first.
@@ -55,9 +61,9 @@ func main() {
         println("for group=${row.1.group}")
     }
 
-    // `for [ … ] in q` - the row taken apart in the header.
+    // `for ( … ) in q` - the row taken apart in the header.
     var byNames = QueryOf<Marker&, Paint!>::provide(world)
-    for [entity, tag, paint] in byNames {
+    for (entity, tag, paint) in byNames {
         if entity.isValid {
             println("destructured ${tag.group} ${paint.r}")
         }

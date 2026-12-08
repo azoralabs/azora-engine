@@ -40,7 +40,7 @@
 #   <lib>/packages/<pkg>/{package.azon, src/*.az}
 #   <lib>/tools/{azon.py, azpm.py}
 #   <lib>/native/macos/libazora_runtime.dylib
-#   <lib>/tools/azorac/lib/*.jar         bundled Azora compiler CLI
+#   <lib>/tools/azorac/azora             bundled Azora compiler
 set -euo pipefail
 
 LIB_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -48,6 +48,18 @@ PROJECT_DIR="${1:?usage: build.sh <project_dir> [build|run]}"
 ACTION="${2:-run}"
 if [ -n "${3:-}" ]; then
     export AZORA_COMPILER_BIN="$3"
+elif [ -z "${AZORA_COMPILER_BIN:-}" ]; then
+    if [ -x "$LIB_DIR/tools/azorac/azora" ]; then
+        # An installed bundle's own compiler, when none is selected.
+        export AZORA_COMPILER_BIN="$LIB_DIR/tools/azorac/azora"
+    elif command -v azora >/dev/null 2>&1; then
+        # Otherwise the one azora-lang's install.sh put on the PATH.
+        AZORA_COMPILER_BIN="$(command -v azora)"
+        export AZORA_COMPILER_BIN
+    else
+        echo "error: no Azora compiler: run azora-lang's install.sh, or set AZORA_COMPILER_BIN." >&2
+        exit 1
+    fi
 fi
 case "$ACTION" in
     build|run|release|check|inspect) ;;
@@ -57,24 +69,6 @@ esac
 PROJECT_DIR="$(cd "$PROJECT_DIR" && pwd)"
 BUILD_DIR="$PROJECT_DIR/.azora-build"
 SRC_DIR="$BUILD_DIR/src"
-
-# ── Locate a JVM (for the bundled Azora compiler) ────────────────────────
-find_java() {
-    if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/java" ]; then
-        echo "$JAVA_HOME/bin/java"; return
-    fi
-    if command -v java >/dev/null 2>&1; then
-        command -v java; return
-    fi
-    if [ -x /usr/libexec/java_home ]; then
-        local home
-        home="$(/usr/libexec/java_home 2>/dev/null || true)"
-        if [ -n "$home" ] && [ -x "$home/bin/java" ]; then
-            echo "$home/bin/java"; return
-        fi
-    fi
-    echo ""
-}
 
 # ── Locate clang ─────────────────────────────────────────────────────────
 find_clang() {
@@ -178,9 +172,8 @@ if [ "$ACTION" = "check" ]; then
     OUTPUT_FILE="$BUILD_DIR/$APP_NAME.check.txt"
 elif [ "$ACTION" != "release" ]; then
     # Parts need a compiler that writes them; with one that predates
-    # `--parts` (or the legacy JVM bootstrap) the program is one module, as before.
-    COMPILER_HELP=""
-    [ -z "${AZORA_COMPILER_BIN:-}" ] || COMPILER_HELP="$("$AZORA_COMPILER_BIN" help 2>/dev/null || true)"
+    # `--parts` the program is one module, as before.
+    COMPILER_HELP="$("$AZORA_COMPILER_BIN" help 2>/dev/null || true)"
     if [[ "$COMPILER_HELP" == *--parts=* ]]; then
         SPLIT=1
         COMPILER_ARGS+=(--parts="$PARTS" -o "$PARTS_DIR")
@@ -215,11 +208,8 @@ fi
 # them changed since the last build that succeeded, that build's executable
 # is this one's too: a run after editing only a scene or an asset starts at
 # once instead of compiling the Engine again.
-if [ -n "${AZORA_COMPILER_BIN:-}" ]; then
-    COMPILER_IDENTITY="$AZORA_COMPILER_BIN $(stat -f '%m %z' "$AZORA_COMPILER_BIN" 2>/dev/null || true)"
-else
-    COMPILER_IDENTITY="bundled $(stat -f '%N %m %z' "$LIB_DIR/tools/azorac/lib/"*.jar 2>/dev/null | shasum | cut -d' ' -f1)"
-fi
+# -L: the installed `azora` is a link, and a reinstall changes what it points at.
+COMPILER_IDENTITY="$AZORA_COMPILER_BIN $(stat -L -f '%m %z' "$AZORA_COMPILER_BIN" 2>/dev/null || true)"
 FINGERPRINT="$("$PYTHON_BIN" - "$SRC_DIR" "${AZORA_STDLIB:-}" "$COMPILER_IDENTITY" "$CLANG_BIN" \
     "${AZORA_OPTIMIZE:--O2}" "$NATIVE_FLAGS" "$ACTION" "$PARTS" "interface=$INTERFACE" <<'PYTHON'
 import hashlib
@@ -266,33 +256,12 @@ fi
 
 if [ "$UP_TO_DATE" = 1 ]; then
     :
-elif [ -n "${AZORA_COMPILER_BIN:-}" ]; then
+else
     if [ ! -x "$AZORA_COMPILER_BIN" ]; then
         echo "error: AZORA_COMPILER_BIN is not executable: $AZORA_COMPILER_BIN" >&2
         exit 1
     fi
     if ! "$AZORA_COMPILER_BIN" "${COMPILER_ARGS[@]}" > "$OUTPUT_FILE"; then
-        cat "$OUTPUT_FILE"
-        exit 1
-    fi
-else
-    # Legacy development bootstrap only. An explicitly selected native
-    # compiler must not require or discover a JVM.
-    JAVA_BIN="$(find_java)"
-    if [ -z "$JAVA_BIN" ]; then
-        echo "error: the legacy bundled compiler requires Java 17+; select a native compiler with AZORA_COMPILER_BIN." >&2
-        exit 1
-    fi
-    CLASSPATH=""
-    for jar in "$LIB_DIR/tools/azorac/lib/"*.jar; do
-        [ -f "$jar" ] || continue
-        CLASSPATH="${CLASSPATH:+$CLASSPATH:}$jar"
-    done
-    if [ -z "$CLASSPATH" ]; then
-        echo "error: bundled Azora compiler not found in $LIB_DIR/tools/azorac/lib" >&2
-        exit 1
-    fi
-    if ! "$JAVA_BIN" -cp "$CLASSPATH" dev.azora.lang.MainKt "${COMPILER_ARGS[@]}" > "$OUTPUT_FILE"; then
         cat "$OUTPUT_FILE"
         exit 1
     fi

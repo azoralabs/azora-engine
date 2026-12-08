@@ -86,7 +86,7 @@ pack LandscapeContact derives Clone {
 func loadLandscapeColliders(world: World!, root: String): Array<CollisionSurface> {
     var surfaces: Array<CollisionSurface> = []
     var roads = buildRoadNetwork(world, .Collision)
-    fin colliders = ensureStorage<LandscapeCollision>(world)
+    let colliders = ensureStorage<LandscapeCollision>(world)
     for index: Int in 0..<storageLength<LandscapeCollision>(colliders) {
         fin entity = storageEntityAt<LandscapeCollision>(colliders, index)
         fin config = colliders.values[index].clone()
@@ -103,8 +103,8 @@ func loadLandscapeColliders(world: World!, root: String): Array<CollisionSurface
 func landscapeCollider(world: World!, root: String, entity: Entity, config: LandscapeCollision&, roads: RoadNetwork&): CollisionSurface {
     var surface: CollisionSurface = .(settings: config.clone())
     var model = worldMatrix(world, entity)
-    fin images = ensureStorage<HeightfieldTerrain>(world)
-    fin volumes = ensureStorage<PluginObject>(world)
+    let images = ensureStorage<HeightfieldTerrain>(world)
+    let volumes = ensureStorage<PluginObject>(world)
     if storageHas<HeightfieldTerrain>(images, entity) {
         fin source = storageGet<HeightfieldTerrain>(images, entity).clone()
         if terrainFile(source.image) {
@@ -165,7 +165,7 @@ pack ColliderSync {
 
 /** Heightfields outside a game's local physics window can stay in the scene for rendering. */
 func landscapeInRange(world: World!, entity: Entity, focus: Vec3&, radius: Double): Bool {
-    fin fields = ensureStorage<HeightfieldTerrain>(world)
+    let fields = ensureStorage<HeightfieldTerrain>(world)
     if radius < 0.0 || !storageHas<HeightfieldTerrain>(fields, entity) then return true
     fin model = heightfieldMatrix(world, entity, storageGet<HeightfieldTerrain>(fields, entity))
     fin halfX = (absValue(model.m00)+absValue(model.m02))*0.5
@@ -181,9 +181,9 @@ func landscapeInRange(world: World!, entity: Entity, focus: Vec3&, radius: Doubl
  */
 func syncLandscapeColliders(world: World!, root: String, surfaces: Array<CollisionSurface>!, state: ColliderSync!,
                             focus: Vec3 = Vec3(0.0,0.0,0.0), radius: Double = -1.0) {
-    fin colliders = ensureStorage<LandscapeCollision>(world)
-    fin fields = ensureStorage<HeightfieldTerrain>(world)
-    fin cooked = ensureStorage<Collision>(world)
+    let colliders = ensureStorage<LandscapeCollision>(world)
+    let fields = ensureStorage<HeightfieldTerrain>(world)
+    let cooked = ensureStorage<Collision>(world)
     fin roadsNow = ensureStorage<SplineRoad>(world).revision + ensureStorage<RoadPoint>(world).revision * 7 +
         ensureStorage<RoadJunction>(world).revision * 13
     fin sameRange = radius == state.radius && (radius < 0.0 ||
@@ -233,7 +233,7 @@ func syncLandscapeColliders(world: World!, root: String, surfaces: Array<Collisi
 }
 
 func pavementInRange(world: World!, entity: Entity, focus: Vec3&, radius: Double): Bool {
-    fin configs = ensureStorage<Collision>(world)
+    let configs = ensureStorage<Collision>(world)
     fin at = storageIndexOf<Collision>(configs, entity)
     if at < 0 || !configs.values[at].enabled || !configs.values[at].pavement then return false
     if radius < 0.0 then return true
@@ -243,7 +243,7 @@ func pavementInRange(world: World!, entity: Entity, focus: Vec3&, radius: Double
 }
 
 func syncPavedMeshes(world: World!, root: String, surfaces: Array<CollisionSurface>!, focus: Vec3&, radius: Double) {
-    fin configs = ensureStorage<Collision>(world)
+    let configs = ensureStorage<Collision>(world)
     for i: Int in 0..<storageLength<Collision>(configs) {
         fin cfg = configs.values[i].&
         if !cfg.pavement || !cfg.enabled then continue
@@ -263,7 +263,7 @@ func syncPavedMeshes(world: World!, root: String, surfaces: Array<CollisionSurfa
 
 func syncTerrainSurfaces(world: World!, root: String, surfaces: Array<CollisionSurface>!, focus: Vec3&, radius: Double,
                          roads: RoadNetwork&) {
-    fin colliders = ensureStorage<LandscapeCollision>(world)
+    let colliders = ensureStorage<LandscapeCollision>(world)
     for index: Int in 0..<storageLength<LandscapeCollision>(colliders) {
         fin entity = storageEntityAt<LandscapeCollision>(colliders, index)
         fin config = colliders.values[index].&

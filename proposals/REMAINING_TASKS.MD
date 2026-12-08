@@ -107,7 +107,7 @@ This was what stopped the shapes rendering, and the cause was not
 specialization at all. `for row in query` and `loop query { … }` are lowered in
 `IrGenerator`, and they *synthesized* their three steps:
 
-```kotlin
+```text
 IrStmt.ExprStmt(IrExpr.MethodCall(iterable, "reset", …))
 IrExpr.MethodCall(iterable, "hasNext", …)
 IrExpr.MethodCall(iterable, "next", …)
@@ -135,8 +135,8 @@ Two more fixed alongside it:
 - `Array.remove(index)` had no LLVM lowering (`freeIds.remove(id)` in
   `World::spawn`). It now shifts down and shrinks. Note it removes *by index*,
   not by value - that is what the interpreter does, so the backends now agree;
-  the interpreter also threw a raw JVM `IndexOutOfBoundsException` on an
-  out-of-range index and now removes nothing, as the native path does.
+  the interpreter also failed with the host's raw index-out-of-bounds error on
+  an out-of-range index and now removes nothing, as the native path does.
 
 `templates/ui-compose` compiles with **zero** `not lowered` sites.
 

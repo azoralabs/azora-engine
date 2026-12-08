@@ -97,7 +97,7 @@ inline fin maxLocalLights: Int = 8
  * The count follows at byte 512. Answers the count.
  */
 func gatherLocalLights(world: World!, eye: Vec3&, into: Long): Int {
-    fin lights = ensureStorage<Light3d>(world)
+    let lights = ensureStorage<Light3d>(world)
     var chosen: Array<Int> = []
     var distances: Array<Double> = []
     var index = 0
@@ -159,7 +159,7 @@ func primitiveFor(meshes: PrimitiveMeshes&, shape: Int): Mesh& {
 }
 
 func sceneSkyLight(world: World!): Entity {
-    fin skies = ensureStorage<SkyEnvironment>(world)
+    let skies = ensureStorage<SkyEnvironment>(world)
     var index = 0
     while index < storageLength<SkyEnvironment>(skies) {
         fin entity = storageEntityAt<SkyEnvironment>(skies, index)
@@ -278,7 +278,7 @@ func sceneLightFrom(world: World!, elapsed: Double): SceneLight {
             field.light.clone(), field.color.clone(), field.intensity
             Rgba(0.07+0.52*day, 0.10+0.62*day, 0.19+0.65*day, 1.0), skyClamp(settings.hazeDensity, 0.0, 0.04), day)
     }
-    fin lights = ensureStorage<Light3d>(world)
+    let lights = ensureStorage<Light3d>(world)
     var index = 0
     while index < storageLength<Light3d>(lights) {
         fin entity = storageEntityAt<Light3d>(lights, index)
@@ -296,7 +296,7 @@ func sceneLightFrom(world: World!, elapsed: Double): SceneLight {
 
 impl App {
     func !.applyHeightFog(world: World!, day: Double) {
-        fin layers = ensureStorage<ExponentialHeightFog>(world)
+        let layers = ensureStorage<ExponentialHeightFog>(world)
         var index = 0
         while index < storageLength<ExponentialHeightFog>(layers) {
             fin entity = storageEntityAt<ExponentialHeightFog>(layers, index)
@@ -346,7 +346,7 @@ impl App {
 
     /** Loads the scene's cooked material shaders before rendering. */
     func !.prepareFusionMaterials(world: World!) {
-        fin components = ensureStorage<FusionMaterial>(world)
+        let components = ensureStorage<FusionMaterial>(world)
         for index: Int in 0..<storageLength<FusionMaterial>(components) then
             self.gpu.fusion.resolve(self.gpu.device, components.values[index].asset)
     }
@@ -363,7 +363,7 @@ impl App {
      * the view are skipped.
      */
     func !.drawHeightfields(world: World!) {
-        fin items = ensureStorage<HeightfieldTerrain>(world)
+        let items = ensureStorage<HeightfieldTerrain>(world)
         fin view = copyMat4(self.gpu.view)
         // Screen points one world unit spans at clip depth one, across and up the window.
         fin across = sqrt(view.m00*view.m00+view.m01*view.m01+view.m02*view.m02)*(self.width() as Double)*0.5
@@ -672,7 +672,7 @@ impl App {
      * the sun's cascade and the camera's view all read the same list.
      */
     func !.gatherSceneMeshes(world: World!) {
-        fin meshes = ensureStorage<Mesh3d>(world)
+        let meshes = ensureStorage<Mesh3d>(world)
         fin stamp = world.revision + meshes.revision * 7 + ensureStorage<Transform>(world).revision * 13 +
             ensureStorage<Visibility>(world).revision * 17 + ensureStorage<MeshGeometry>(world).revision * 19
         if self.gpu.sceneMeshes.frame == self.framesRun && self.gpu.sceneMeshes.stamp == stamp then return
@@ -682,10 +682,10 @@ impl App {
         fin pass = self.gpu.sceneMeshes.pass
         self.gpu.sceneMeshes.rows.clear()
         self.gpu.sceneMeshes.meshSlots.clear()
-        fin transforms = ensureStorage<Transform>(world)
-        fin visibility = ensureStorage<Visibility>(world)
-        fin sources = ensureStorage<MeshGeometry>(world)
-        fin streamed = ensureStorage<Streamed>(world)
+        let transforms = ensureStorage<Transform>(world)
+        let visibility = ensureStorage<Visibility>(world)
+        let sources = ensureStorage<MeshGeometry>(world)
+        let streamed = ensureStorage<Streamed>(world)
         for index: Int in 0..<storageLength<Mesh3d>(meshes) {
             fin entity = storageEntityAt<Mesh3d>(meshes, index)
             if !world.isAlive(entity) then continue
@@ -735,9 +735,9 @@ impl App {
         fin across = sqrt(clip.m00*clip.m00+clip.m01*clip.m01+clip.m02*clip.m02)*(self.width() as Double)*0.5
         fin upward = sqrt(clip.m10*clip.m10+clip.m11*clip.m11+clip.m12*clip.m12)*(self.height() as Double)*0.5
         fin spread = if across > upward then across else upward
-        fin store = ensureStorage<Mesh3d>(world)
-        fin sources = ensureStorage<MeshGeometry>(world)
-        fin streamed = ensureStorage<Streamed>(world)
+        let store = ensureStorage<Mesh3d>(world)
+        let sources = ensureStorage<MeshGeometry>(world)
+        let streamed = ensureStorage<Streamed>(world)
         for i: Int in 0..<self.gpu.sceneMeshes.rows.size {
             fin slot = self.gpu.sceneMeshes.meshSlots[i]
             fin model = self.gpu.sceneMeshes.models[slot].&
@@ -765,7 +765,7 @@ impl App {
 
 impl App {
     func !.streamedSceneMesh(world: World!, entity: Entity, path: String): Mesh {
-        fin assets = ensureStorage<GeometryAsset>(world)
+        let assets = ensureStorage<GeometryAsset>(world)
         fin at = storageIndexOf<GeometryAsset>(assets, entity)
         if at >= 0 && assets.values[at].name == path then return .(assets.values[at].buffer, assets.values[at].count)
         if self.gpu.streamingMeshFrame != self.framesRun {
@@ -1012,7 +1012,7 @@ func photonFrameHash(settings: PhotonField&, light: PhotonLight&, basis: PhotonB
 
 /** Directional light whose Photon Field is active in the current scene. */
 func photonSceneLight(world: World!, activeOnly: Bool = true): Entity {
-    fin lights = ensureStorage<Light3d>(world)
+    let lights = ensureStorage<Light3d>(world)
     var index = 0
     while index < storageLength<Light3d>(lights) {
         fin entity = storageEntityAt<Light3d>(lights, index)
@@ -1094,7 +1094,7 @@ impl App {
             discardStaticShadows(self.gpu)
             return
         }
-        fin fields = ensureStorage<PhotonField>(world)
+        let fields = ensureStorage<PhotonField>(world)
         var settings = storageGetOrDefault<PhotonField>(fields, entity, .(enabled: previewIndirect))
         if !settings.enabled || !self.gpu.indirectLighting then settings.indirectStrength = 0.0
         settings.enabled = true
@@ -1148,7 +1148,7 @@ impl App {
         fin lowU = ((photonPageX(focus, basis, settings) - reach) as Double) * pageSize
         fin lowV = ((photonPageY(focus, basis, settings) - reach) as Double) * pageSize
         fin span = ((reach * 2 + 1) as Double) * pageSize
-        fin meshes = ensureStorage<Mesh3d>(world)
+        let meshes = ensureStorage<Mesh3d>(world)
         for i: Int in 0..<self.gpu.sceneMeshes.rows.size {
             fin slot = self.gpu.sceneMeshes.meshSlots[i]
             fin model = self.gpu.sceneMeshes.models[slot].&
@@ -1164,7 +1164,7 @@ impl App {
                 casters.add(take caster)
             }
         }
-        fin surfaces = ensureStorage<HeightfieldTerrain>(world)
+        let surfaces = ensureStorage<HeightfieldTerrain>(world)
         var index = 0
         while index < storageLength<HeightfieldTerrain>(surfaces) {
             fin terrainEntity = storageEntityAt<HeightfieldTerrain>(surfaces, index)
@@ -1229,7 +1229,7 @@ func clampAmbient(value: Double): Double {
 }
 
 func roadMaterialAsset(world: World!, entity: Entity): String {
-    fin materials = ensureStorage<FusionMaterial>(world)
+    let materials = ensureStorage<FusionMaterial>(world)
     return if !storageHas<FusionMaterial>(materials,entity) then "" else storageGet<FusionMaterial>(materials,entity).asset
 }
 
@@ -1269,9 +1269,9 @@ func roadKeyPlacement(key: Long, pose: Mat4&, scratch: Long): Long {
  */
 func roadLayout(world: World!, scratch: Long): Long {
     var layout: Long = 0
-    fin roads = ensureStorage<SplineRoad>(world)
-    fin points = ensureStorage<RoadPoint>(world)
-    fin transforms = ensureStorage<Transform>(world)
+    let roads = ensureStorage<SplineRoad>(world)
+    let points = ensureStorage<RoadPoint>(world)
+    let transforms = ensureStorage<Transform>(world)
     // Knots are direct children. Their local translation and the road's world
     // transform determine the same positions that roadKnots uses; each road's
     // knots fold into a key of its own, in storage order.
@@ -1320,7 +1320,7 @@ func roadLayout(world: World!, scratch: Long): Long {
         }
         i++
     }
-    fin sites = ensureStorage<RoadJunction>(world)
+    let sites = ensureStorage<RoadJunction>(world)
     i = 0
     while i < storageLength<RoadJunction>(sites) {
         fin entity = storageEntityAt<RoadJunction>(sites,i)
@@ -1493,7 +1493,7 @@ func uploadLandscapeVolume(device: Long, root: String, id: Int, source: String):
 
 impl App {
     func !.drawSculptedLandscapes(world: World!) {
-        fin sources = ensureStorage<PluginObject>(world)
+        let sources = ensureStorage<PluginObject>(world)
         var i = 0
         while i < storageLength<PluginObject>(sources) {
             fin entity = storageEntityAt<PluginObject>(sources,i)

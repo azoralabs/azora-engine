@@ -29,7 +29,7 @@ set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "$0")" && pwd)"
 ENGINE_DIR="${AZORA_ENGINE_SRC:-$APP_DIR/../..}"
-AZORA="${AZORA_BIN:-$APP_DIR/../../../azora-lang/app/build/install/azora/bin/azora}"
+AZORA="${AZORA_BIN:-$APP_DIR/../../../azora-lang/build/release/azora}"
 BUILD_DIR="$APP_DIR/.azora-build"
 STAGE="$BUILD_DIR/src"
 ACTION="${1:-check}"

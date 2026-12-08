@@ -2,7 +2,7 @@
 # Build and execute real Engine projects with the selected compiler and runtime.
 set -euo pipefail
 ENGINE_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-export AZORA_COMPILER_BIN="${AZORA_COMPILER_BIN:-$ENGINE_DIR/../azora-lang/compiler/build/bin/macosArm64/debugExecutable/azora.kexe}"
+export AZORA_COMPILER_BIN="${AZORA_COMPILER_BIN:-$ENGINE_DIR/../azora-lang/build/debug/azora}"
 MODE="${1:-all}"
 if [ "$MODE" != all ] && [ "$MODE" != headless ] && [ "$MODE" != game ] && [ "$MODE" != foundation ]; then
     echo "usage: qualify-native.sh [all|headless|foundation|game]" >&2

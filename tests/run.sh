@@ -35,13 +35,13 @@ export PATH=/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:${PATH:-}
 
 TESTS_DIR="$(cd "$(dirname "$0")" && pwd)"
 ENGINE_DIR="$(cd "$TESTS_DIR/.." && pwd)"
-AZORA="${AZORA_BIN:-$ENGINE_DIR/../azora-lang/app/build/install/azora/bin/azora}"
+AZORA="${AZORA_BIN:-$ENGINE_DIR/../azora-lang/build/release/azora}"
 BUILD_DIR="$TESTS_DIR/.azora-build"
 FILTER="${1:-}"
 
 if [ ! -x "$AZORA" ]; then
     echo "error: no azora at $AZORA" >&2
-    echo "       build it with: (cd ../azora-lang && ./gradlew :app:installDist)" >&2
+    echo "       build it with: (cd ../azora-lang && ./build.sh)" >&2
     echo "       or set AZORA_BIN" >&2
     exit 1
 fi

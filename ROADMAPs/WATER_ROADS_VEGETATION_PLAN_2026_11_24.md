@@ -346,7 +346,7 @@ incremental compile: the Engine compiled on every run).
   Shaders cook in the background during the compile; `shader-cook.sh` judges
   each library by its own source and the shader modules it imports (one engine
   shader edit used to remake all 22) and uses the native compiler when it can
-  make Metal (probed once per binary) instead of a JVM per shader (0.25 s vs 0.9 s).
+  make Metal (probed once per binary) instead of starting a hosted compiler per shader (0.25 s vs 0.9 s).
 - Compiler (azora-lang): `IrSymbolCanonicalizer` sorted every type name for each
   symbol it spelled (a third of the compile): sorted once, spellings memoised;
   `CtfeEvaluator` walked all items to find a callee: indexed per program. Test
@@ -439,5 +439,5 @@ Design note and numbers: `azora-lang/ROADMAPs/INCREMENTAL_COMPILATION_2026_11_24
     Cause: enum values are name strings compared by address, and ThinLTO gave an
     imported copy of "PreUpdate" its own address. The plain split relies on the
     linker merging identical literals. Fix described in the note's §6.1.
-  - The JVM-hosted and native compilers order systems differently in `dispatchGame`.
+  - The previous compiler's hosted and native builds order systems differently in `dispatchGame`.
   - A module interface (Engine analysed once) is the next step. See the note's §3.

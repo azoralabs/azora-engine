@@ -27,7 +27,7 @@ set -uo pipefail
 ENGINE_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 PROJECT="$(cd "${1:?usage: harness.sh <project>}" && pwd)"
 NAME="$(basename "$PROJECT")"
-export AZORA_COMPILER_BIN="${AZORA_COMPILER_BIN:-$ENGINE_DIR/../azora-lang/compiler/build/bin/macosArm64/releaseExecutable/azora.kexe}"
+export AZORA_COMPILER_BIN="${AZORA_COMPILER_BIN:-$ENGINE_DIR/../azora-lang/build/release/azora}"
 export AZORA_STDLIB="${AZORA_STDLIB:-$ENGINE_DIR/../azora-lang/std}"
 
 LOG="$PROJECT/.azora-build/harness.log"

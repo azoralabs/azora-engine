@@ -273,13 +273,13 @@ scope return storageIndexOf<T>(store, entity) >= 0
 func<T> storageInsert(store: Storage<T>!, entity: Entity, value: T) {
     fin index = storageIndexOf<T>(store, entity)
     if index >= 0 {
-        store.values[index] = value
+        store.values[index] = take value
         store.changed[index] = true
         store.revision++
         return
     }
     store.entities.add(entity.clone())
-    store.values.add(value)
+    store.values.add(take value)
     store.added.add(true)
     store.changed.add(false)
     storageMark<T>(store, entity.id, store.entities.size - 1)
@@ -388,7 +388,7 @@ func despawnEntity(world: World!, entity: Entity) scope world.despawn(entity)
 
 func<T> spawnWith(world: World!, store: Storage<T>!, value: T): Entity {
     fin entity = world.spawn()
-    storageInsert<T>(store, entity, value)
+    storageInsert<T>(store, entity, take value)
     return entity
 }
 
@@ -724,13 +724,13 @@ func<T> resourceSlot(world: World&, name: String): ResourceSlot<T>&|world| {
 inline func<T> resourceOr(world: World&, fallback: T): T {
     // Parenthesized: `return if …` is the statement form, and an inline body
     // must be one returned expression to expand where `T` is known.
-    return (if hasResourceNamed(world, T.typeName) then resourceSlot<T>(world, T.typeName).value.clone() else fallback)
+    return (if hasResourceNamed(world, T.typeName) then resourceSlot<T>(world, T.typeName).value.clone() else take fallback)
 }
 
 /** The resource under an explicit [name] as a copy, or [fallback]. See [resourceOr]. */
 @Experimental(since: "0.1")
 inline func<T> resourceNamedOr(world: World&, name: String, fallback: T): T {
-    return (if hasResourceNamed(world, name) then resourceSlot<T>(world, name).value.clone() else fallback)
+    return (if hasResourceNamed(world, name) then resourceSlot<T>(world, name).value.clone() else take fallback)
 }
 
 /**
