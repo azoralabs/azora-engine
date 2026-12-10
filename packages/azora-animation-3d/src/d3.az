@@ -402,12 +402,20 @@ func poseToWorld(skeleton: Skeleton, pose: Pose): Array<BoneTransform> {
  * The matrices a renderer uploads: world transform times inverse bind.
  *
  * This is the only place the two representations meet — everything above works
- * in local transforms, and everything below wants a matrix per bone.
+ * in local transforms, and everything below wants a matrix per bone. Each bone's
+ * world matrix becomes its skinning matrix: the product is worked out in one
+ * matrix shared by every bone and copied back, so a bone makes one matrix.
  */
 func poseToSkinning(skeleton: Skeleton, pose: Pose): Array<Mat4> {
     fin world = poseToWorld(skeleton, pose)
     var matrices: Array<Mat4> = Array::fill<Mat4>(animIntMax(skeleton.count, 0))
-    for i in 0..(skeleton.count - 1) then matrices[i] = mat4Mul(world[i].matrix(), skeleton.bones[i].inverseBind)
+    var product = mat4Identity()
+    for i in 0..(skeleton.count - 1) {
+        var bone = world[i].matrix()
+        mat4MulInto(product, bone, skeleton.bones[i].inverseBind)
+        mat4CopyInto(bone, product)
+        matrices[i] = bone
+    }
     return matrices
 }
 

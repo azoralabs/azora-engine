@@ -256,19 +256,22 @@ impl Composition {
      */
     func Composition!.findChild(parent: Entity, key: String): Entity {
         fin start = self.peekChildIndex(parent)
-        if !parent.isValid then return self.keyedIn(self.rootChildren, start, key)
+        let keys = self.keys()
+        let owners = self.owned()
+        fin owner = self.owner
+        if !parent.isValid then return Composition::keyedIn(self.rootChildren, keys, owners, owner, start, key)
         fin at = storageIndexOf<Children>(self.childLists(), parent)
-        return if at < 0 then ::invalid else self.keyedIn(self.childLists().values[at].list, start, key)
+        return if at < 0 then ::invalid else Composition::keyedIn(self.childLists().values[at].list, keys, owners, owner, start, key)
     }
 
     /** The entity in [list] this owner keyed [key], looking from [start] onwards first. */
-    func Composition!.keyedIn(list: Array<Entity>&, start: Int, key: String): Entity {
+    func keyedIn(list: Array<Entity>&, keys: Storage<Key>&, owners: Storage<Owned>&, owner: String, start: Int, key: String): Entity {
         for step: Int in 0..<list.size {
             fin index = (start + step) % list.size
-            fin keyAt = storageIndexOf<Key>(self.keys(), list[index])
-            if keyAt >= 0 && self.keys().values[keyAt].value == key {
-                fin ownerAt = storageIndexOf<Owned>(self.owned(), list[index])
-                if ownerAt >= 0 && self.owned().values[ownerAt].owner == self.owner then return list[index].clone()
+            fin keyAt = storageIndexOf<Key>(keys, list[index])
+            if keyAt >= 0 && keys.values[keyAt].value == key {
+                fin ownerAt = storageIndexOf<Owned>(owners, list[index])
+                if ownerAt >= 0 && owners.values[ownerAt].owner == owner then return list[index].clone()
             }
         }
         return ::invalid
@@ -351,18 +354,15 @@ impl Composition {
     /** Whether one of [parent]'s children is this owner's and went unclaimed. */
     func !.unclaimedChild(parent: Entity): Bool {
         fin at = storageIndexOf<Children>(self.childLists(), parent)
-        return if at < 0 then false else self.unclaimedIn(self.childLists().values[at].list)
-    }
-
-    /** Whether an entity in [list] is this owner's and went unclaimed. */
-    func !.unclaimedIn(list: Array<Entity>&): Bool {
-        var index = 0
-        while index < list.size {
-            fin ownerAt = storageIndexOf<Owned>(self.owned(), list[index])
-            if ownerAt >= 0 && self.world.isAlive(list[index]) {
-                if self.owned().values[ownerAt].owner == self.owner && !self.owned().values[ownerAt].claimed then return true
+        if at < 0 then return false
+        let owners = self.owned()
+        let children = self.childLists()
+        for index: Int in 0..<children.values[at].list.size {
+            fin child = children.values[at].list[index].clone()
+            fin ownerAt = storageIndexOf<Owned>(owners, child)
+            if ownerAt >= 0 && self.world.isAlive(child) {
+                if owners.values[ownerAt].owner == self.owner && !owners.values[ownerAt].claimed then return true
             }
-            index++
         }
         return false
     }
@@ -604,6 +604,9 @@ impl Composition {
                     hasStyle = true
                 }
                 .Clip -> clips = true
+                .BackgroundGradient -> background.bottom = .(entry.a, entry.b, entry.c, entry.d)
+                .BorderGradient -> stroke.bottom = .(entry.a, entry.b, entry.c, entry.d)
+                .HoverGradient -> hover.bottom = .(entry.a, entry.b, entry.c, entry.d)
             }
         }
 

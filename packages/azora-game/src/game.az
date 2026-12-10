@@ -48,6 +48,32 @@ pack GameConfig {
      */
     fin physicsRate: Int = 60
     fin maxFrameSeconds: Double = 0.08
+    fin useSceneCamera: Bool = false
+}
+
+/** Frames a scene from its first active authored camera, if it has one. */
+func frameSceneCamera(world: World!, view: EditorCamera!, distance: Double = 10.0): Bool {
+    let cameras = ensureStorage<Camera3d>(world)
+    for index: Int in 0..<storageLength<Camera3d>(cameras) {
+        fin entity = storageEntityAt<Camera3d>(cameras, index)
+        if !world.isAlive(entity) || !cameras.values[index].active then continue
+        fin camera = cameras.values[index].clone()
+        fin pose = worldMatrix(world, entity)
+        fin eye: Vec3 = .(pose.m03, pose.m13, pose.m23)
+        fin forward = v3unit(.(-pose.m02, -pose.m12, -pose.m22))
+        view.distance = distance
+        view.orthographic = camera.projection == 1
+        view.halfHeight = camera.orthoSize
+        view.target = if view.orthographic then Vec3(eye.x, eye.y, eye.z - 100.0)
+            else v3add(eye, v3scale(forward, distance))
+        view.pitch = asin(clampValue(forward.y, -1.0, 1.0)) / degreesToRadians
+        view.yaw = atan2(-forward.x, -forward.z) / degreesToRadians
+        view.fov = camera.fov
+        view.near = camera.near
+        view.far = camera.far
+        return true
+    }
+    return false
 }
 
 /** Which render stages the game's systems use, found once from its plan. */
@@ -318,6 +344,7 @@ react func drawGameScene(frame: Game!, plan: SystemPlan&, meshes: PrimitiveMeshe
     frame.window.beginView(viewProj, rect)
     frame.window.setMaterialEye(camera.position())
     frame.window.applySceneLight(frame.world, elapsed)
+    if camera.orthographic then frame.window.setAmbientLight(1.0)
     frame.window.updateScenePhotons(frame.world, camera.target, elapsed)
     // The world's opaque scene: the built-ins, with the systems' casters in the sun's cascade and their own draws after.
     frame.window.prepareSceneDraw(frame.world)
@@ -397,6 +424,10 @@ scope {
     var audio = audioOutputOpen()
     defer { audio.close() }
     var frame: Game = .(world, window, overlay, audio)
+    if config.useSceneCamera {
+        var view = frame.camera.clone()
+        if frameSceneCamera(world, view) then frame.camera = take view
+    }
     frame.stages = RenderStages(customGameRenderStage(plan,.RenderSky),phaseHasSystems(plan,.RenderVolumes),
         customGameRenderStage(plan,.RenderTransparent))
     frame.view.matrices = azAlloc(sceneViewMatrixBytes)

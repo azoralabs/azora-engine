@@ -30,6 +30,8 @@ exposed import engine.math.vec
 exposed import engine.math.mat
 exposed import engine.math.quat
 import std.math
+import std.reflection
+import std.simd::*
 
 func vec3Zero(): Vec3 = Vec3(0.0, 0.0, 0.0)
 
@@ -65,6 +67,51 @@ func mat4Mul(a: Mat4, b: Mat4): Mat4 {
         a.m30 * b.m02 + a.m31 * b.m12 + a.m32 * b.m22 + a.m33 * b.m32
         a.m30 * b.m03 + a.m31 * b.m13 + a.m32 * b.m23 + a.m33 * b.m33
     )
+}
+
+/// a × b written into [result], the same to the bit as mat4Mul(a, b) but with no
+/// new matrix: for loops that multiply many. Each row of the product is two
+/// Double2 halves, a row of [a] scaling the rows of [b].
+func mat4MulInto(result: Mat4!, a: Mat4&, b: Mat4&) {
+    fin b0l = Double2(b.m00, b.m01)
+    fin b0h = Double2(b.m02, b.m03)
+    fin b1l = Double2(b.m10, b.m11)
+    fin b1h = Double2(b.m12, b.m13)
+    fin b2l = Double2(b.m20, b.m21)
+    fin b2h = Double2(b.m22, b.m23)
+    fin b3l = Double2(b.m30, b.m31)
+    fin b3h = Double2(b.m32, b.m33)
+    fin r0l = b0l * a.m00 + b1l * a.m01 + b2l * a.m02 + b3l * a.m03
+    fin r0h = b0h * a.m00 + b1h * a.m01 + b2h * a.m02 + b3h * a.m03
+    fin r1l = b0l * a.m10 + b1l * a.m11 + b2l * a.m12 + b3l * a.m13
+    fin r1h = b0h * a.m10 + b1h * a.m11 + b2h * a.m12 + b3h * a.m13
+    fin r2l = b0l * a.m20 + b1l * a.m21 + b2l * a.m22 + b3l * a.m23
+    fin r2h = b0h * a.m20 + b1h * a.m21 + b2h * a.m22 + b3h * a.m23
+    fin r3l = b0l * a.m30 + b1l * a.m31 + b2l * a.m32 + b3l * a.m33
+    fin r3h = b0h * a.m30 + b1h * a.m31 + b2h * a.m32 + b3h * a.m33
+    result.m00 = r0l.x
+    result.m01 = r0l.y
+    result.m02 = r0h.x
+    result.m03 = r0h.y
+    result.m10 = r1l.x
+    result.m11 = r1l.y
+    result.m12 = r1h.x
+    result.m13 = r1h.y
+    result.m20 = r2l.x
+    result.m21 = r2l.y
+    result.m22 = r2h.x
+    result.m23 = r2h.y
+    result.m30 = r3l.x
+    result.m31 = r3l.y
+    result.m32 = r3h.x
+    result.m33 = r3h.y
+}
+
+/// [m] copied into [result], field by field: a copy with no new matrix.
+func mat4CopyInto(result: Mat4!, m: Mat4&) {
+    inline for f in reflect<Mat4>.fields {
+        result.${f.name} = m.${f.name}
+    }
 }
 
 func mat4Translation(x: Double, y: Double, z: Double): Mat4 {

@@ -686,10 +686,11 @@ impl App {
         let visibility = ensureStorage<Visibility>(world)
         let sources = ensureStorage<MeshGeometry>(world)
         let streamed = ensureStorage<Streamed>(world)
+        var product = mat4Identity()
         for index: Int in 0..<storageLength<Mesh3d>(meshes) {
             fin entity = storageEntityAt<Mesh3d>(meshes, index)
             if !world.isAlive(entity) then continue
-            fin slot = sceneSlot(self.gpu.sceneMeshes, world, entity, pass, transforms, visibility)
+            fin slot = sceneSlot(self.gpu.sceneMeshes, world, entity, pass, transforms, visibility, product)
             if slot < 0 || self.gpu.sceneMeshes.hidden[slot] then continue
             fin size = meshes.values[index].size
             // Geometry is measured for its radius: a new geometry storage measures again.
@@ -816,10 +817,11 @@ func sceneSlotOf(cache: SceneMeshCache!, entity: Entity): Int {
  * [pass] and answers [entity]'s (-1 when it is not alive): a slot's own
  * matrix is made again only when its Transform values changed, its world only
  * when that or a parent's world changed, and a parent already brought up to
- * date in this pass is not walked again.
+ * date in this pass is not walked again. A world is worked out in [product] and
+ * copied into its slot, so bringing it up to date makes no new matrix.
  */
 func sceneSlot(cache: SceneMeshCache!, world: World!, entity: Entity, pass: Int,
-               transforms: Storage<Transform>&, visibility: Storage<Visibility>&): Int {
+               transforms: Storage<Transform>&, visibility: Storage<Visibility>&, product: Mat4!): Int {
     cache.chain.clear()
     var node = entity
     var parent = -1
@@ -862,7 +864,10 @@ func sceneSlot(cache: SceneMeshCache!, world: World!, entity: Entity, pass: Int,
         }
         cache.placed[slot] = at >= 0
         fin moved = local || cache.parents[slot] != parent || (parent >= 0 && cache.moved[parent])
-        if moved then cache.worlds[slot] = if parent >= 0 then mat4Mul(cache.worlds[parent], cache.locals[slot]) else copyMat4(cache.locals[slot])
+        if moved {
+            if parent >= 0 then mat4MulInto(product, cache.worlds[parent], cache.locals[slot]) else mat4CopyInto(product, cache.locals[slot])
+            mat4CopyInto(cache.worlds[slot], product)
+        }
         cache.moved[slot] = moved
         cache.parents[slot] = parent
         cache.fresh[slot] = false

@@ -40,6 +40,22 @@ import engine.ui.node
 import engine.ui.compose
 import engine.ui.systems
 
+func paintBackground(app: App!, x: Double, y: Double, w: Double, h: Double, radius: Double, top: Rgba, bottom: Rgba) {
+    if w <= 0.0 || h <= 0.0 then return
+    if bottom.a >= 0.0 {
+        app.uiRoundRectGradient(x, y, w, h, radius, top, bottom)
+    } else if top.a > 0.0 {
+        if radius > 0.0 then app.uiRoundRect(x, y, w, h, radius, top.r, top.g, top.b, top.a)
+        else app.uiRect(x, y, w, h, top.r, top.g, top.b, top.a)
+    }
+}
+
+func paintStroke(app: App!, x: Double, y: Double, w: Double, h: Double, radius: Double, stroke: Double, top: Rgba, bottom: Rgba) {
+    if stroke <= 0.0 then return
+    if bottom.a >= 0.0 then app.uiRoundRectGradient(x, y, w, h, radius, top, bottom, stroke)
+    else app.uiRoundRectStroke(x, y, w, h, radius, stroke, top.r, top.g, top.b, top.a)
+}
+
 /**
  * Draws [node] and its subtree.
  *
@@ -66,6 +82,7 @@ func paintTree(
         // A node with no Paint of its own - a caption, a layout row - fills
         // nothing; the default paint is opaque black and would cover its parent.
         var fillAlpha = if storageHas<Paint>(store(pass), node) then ink.alpha else 0.0
+        var bottom = ink.bottom.clone()
         if storageHas<HoverPaint>(store(pass), node) {
             fin pointerX = app.mouseX()
             fin pointerY = app.mouseY()
@@ -76,18 +93,13 @@ func paintTree(
                 fillG = hover.g
                 fillB = hover.b
                 fillAlpha = hover.alpha
+                bottom = hover.bottom.clone()
             }
         }
-        if fillAlpha > 0.0 && rect.width > 0.0 && rect.height > 0.0 {
-            if corner.radius > 0.0 {
-                app.uiRoundRect(rect.x, rect.y, rect.width, rect.height, corner.radius, fillR, fillG, fillB, fillAlpha)
-            } else {
-                app.uiRect(rect.x, rect.y, rect.width, rect.height, fillR, fillG, fillB, fillAlpha)
-            }
-        }
+        paintBackground(app, rect.x, rect.y, rect.width, rect.height, corner.radius, .(fillR, fillG, fillB, fillAlpha), bottom)
         if storageHas<Stroke>(store(pass), node) {
             fin stroke = storageGetOrDefault<Stroke>(store(pass), node, .())
-            app.uiRoundRectStroke(rect.x, rect.y, rect.width, rect.height, corner.radius, stroke.width, stroke.r, stroke.g, stroke.b, stroke.alpha)
+            paintStroke(app, rect.x, rect.y, rect.width, rect.height, corner.radius, stroke.width, .(stroke.r, stroke.g, stroke.b, stroke.alpha), stroke.bottom)
         }
         fin label = storageGetOrDefault<Text>(store(pass), node, .())
         if stringLength(label.value) > 0 {
@@ -181,6 +193,8 @@ pack PaintOp derives (Copy, Clone) {
     var v0: Double = 0.0
     var u1: Double = 0.0
     var v1: Double = 0.0
+    var bottom: Rgba = .(0.0, 0.0, 0.0, -1.0)
+    var hoverBottom: Rgba = .(0.0, 0.0, 0.0, -1.0)
 }
 
 /**
@@ -275,13 +289,13 @@ func recordTree(
             fin hover = storageGetOrDefault<HoverPaint>(store(pass), node, .())
             list.ops.add(PaintOp(0, rect.x, rect.y, rect.width, rect.height,
                 ink.r, ink.g, ink.b, if painted then ink.alpha else 0.0, corner.radius, 0.0
-                hovers, hover.r, hover.g, hover.b, hover.alpha, clipTop, clipBottom, "", 0))
+                hovers, hover.r, hover.g, hover.b, hover.alpha, clipTop, clipBottom, "", 0, bottom: ink.bottom, hoverBottom: hover.bottom))
         }
         if storageHas<Stroke>(store(pass), node) {
             fin stroke = storageGetOrDefault<Stroke>(store(pass), node, .())
             list.ops.add(PaintOp(1, rect.x, rect.y, rect.width, rect.height,
                 stroke.r, stroke.g, stroke.b, stroke.alpha, corner.radius, stroke.width
-                false, 0.0, 0.0, 0.0, 0.0, clipTop, clipBottom, "", 0))
+                false, 0.0, 0.0, 0.0, 0.0, clipTop, clipBottom, "", 0, bottom: stroke.bottom))
         }
         fin label = storageGetOrDefault<Text>(store(pass), node, .())
         if stringLength(label.value) > 0 {
@@ -379,20 +393,19 @@ func replayPaint(app: App!, list: PaintList&, from: Int = 0, until: Int = -1) {
             var g = list.ops[index].g
             var b = list.ops[index].b
             var alpha = list.ops[index].alpha
+            var bottom = list.ops[index].bottom.clone()
             if list.ops[index].hovers && pointerX >= x && pointerX < x + width && pointerY >= y && pointerY < y + height &&
                 pointerY >= list.ops[index].clipTop && pointerY <= list.ops[index].clipBottom {
                 r = list.ops[index].hoverR
                 g = list.ops[index].hoverG
                 b = list.ops[index].hoverB
                 alpha = list.ops[index].hoverAlpha
+                bottom = list.ops[index].hoverBottom.clone()
             }
-            if alpha > 0.0 {
-                if list.ops[index].radius > 0.0 { app.uiRoundRect(x, y, width, height, list.ops[index].radius, r, g, b, alpha) }
-                else { app.uiRect(x, y, width, height, r, g, b, alpha) }
-            }
+            paintBackground(app, x, y, width, height, list.ops[index].radius, .(r, g, b, alpha), bottom)
         } else if kind == 1 {
-            app.uiRoundRectStroke(x, y, width, height, list.ops[index].radius, list.ops[index].size,
-                list.ops[index].r, list.ops[index].g, list.ops[index].b, list.ops[index].alpha)
+            paintStroke(app, x, y, width, height, list.ops[index].radius, list.ops[index].size,
+                .(list.ops[index].r, list.ops[index].g, list.ops[index].b, list.ops[index].alpha), list.ops[index].bottom)
         } else if kind == 2 {
             app.uiTextFont(list.ops[index].text, x, y, list.ops[index].size,
                 list.ops[index].r, list.ops[index].g, list.ops[index].b, paintFontName(list.ops[index].font))

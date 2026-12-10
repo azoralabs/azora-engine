@@ -25,6 +25,7 @@ module engine.gpu.draw
 import std.io
 import engine.objc
 import engine.gpu
+import engine.core
 import engine.platform
 import engine.math
 import engine.math.mat
@@ -350,9 +351,9 @@ impl App {
         // Texture footprint: a half-resolution scene pass samples as finely as a full one.
         azPokeF32(into, 204, gpu.passScale)
         azCopy(into + 208, gpu.viewProj + 112, 16)
-        // extra: x is the surface's own light (StandardMaterial.emission).
+        // extra: x is surface emission, y is the frame clock in seconds for animated materials.
         azPokeF32(into, 224, emission)
-        azPokeF32(into, 228, 0.0)
+        azPokeF32(into, 228, self.clk.last - self.clk.start)
         azPokeF32(into, 232, 0.0)
         azPokeF32(into, 236, 0.0)
     }
@@ -667,6 +668,15 @@ impl App {
         self.drawShape2d(x, y, w, h, radius, width, r, g, b, a)
     }
 
+    /** A vertical gradient in the same rounded fill or inner border as a solid shape. */
+    func !.uiRoundRectGradient(x: Double, y: Double, w: Double, h: Double,
+        radius: Double, top: Rgba, bottom: Rgba, stroke: Double = 0.0) {
+        if w <= 0.0 || h <= 0.0 then return
+        fin s = self.gpu.scale
+        self.drawQuad2dShaped(x, y, w, h, 0.0, 0.0, w * s, h * s, top.r, top.g, top.b, top.a,
+            0, 3.0, w * s, h * s, radius * s, stroke * s, bottom)
+    }
+
     func !.drawShape2d(x: Double, y: Double, w: Double, h: Double, radius: Double, stroke: Double, r: Double, g: Double, b: Double, a: Double) {
         if w <= 0.0 || h <= 0.0 then return
         fin s = self.gpu.scale
@@ -767,6 +777,7 @@ impl App {
         r: Double, g: Double, b: Double, a: Double
         tex: Long, texMode: Double
         shapeW: Double, shapeH: Double, radius: Double, stroke: Double
+        bottom: Rgba = .(0.0, 0.0, 0.0, -1.0)
     ) {
         let gpu: AzGpu! = self.gpu
         if !gpu.hasEncoder then return
@@ -784,12 +795,13 @@ impl App {
 
         // 6 vertices × (pos2, uv2, rgba4) into scratch.
         fin p = gpu.scratch
+        fin lower = if bottom.a < 0.0 then Rgba(r, g, b, a) else bottom
         pokeVert2d(p, 0, x0, y0, u0, v0, r, g, b, a)
         pokeVert2d(p, 32, x1, y0, u1, v0, r, g, b, a)
-        pokeVert2d(p, 64, x1, y1, u1, v1, r, g, b, a)
+        pokeVert2d(p, 64, x1, y1, u1, v1, lower.r, lower.g, lower.b, lower.a)
         pokeVert2d(p, 96, x0, y0, u0, v0, r, g, b, a)
-        pokeVert2d(p, 128, x1, y1, u1, v1, r, g, b, a)
-        pokeVert2d(p, 160, x0, y1, u0, v1, r, g, b, a)
+        pokeVert2d(p, 128, x1, y1, u1, v1, lower.r, lower.g, lower.b, lower.a)
+        pokeVert2d(p, 160, x0, y1, u0, v1, lower.r, lower.g, lower.b, lower.a)
 
         // U2 uniforms: viewport (2 floats) + useTex + pad, then the shape
         // mode's size, corner radius and stroke width in pixels.
@@ -818,6 +830,16 @@ impl App {
         self.uiTextFont(text, x, y, size, r, g, b, uiFontRegular)
     }
 
+    /** Draws the CoreText bitmap one-to-one at backing resolution. */
+    func !.drawTextBitmap(texture: Long, x: Double, y: Double, width: Double, height: Double, r: Double, g: Double, b: Double) {
+        fin scale = self.gpu.scale
+        fin px = floor(x * scale + 0.5)
+        fin py = floor(y * scale + 0.5)
+        fin pw = floor(width * scale) + 1.0
+        fin ph = floor(height * scale) + 1.0
+        self.drawQuad2d(px / scale, py / scale, pw / scale, ph / scale, 0.0, 0.0, 1.0, 1.0, r, g, b, 1.0, texture)
+    }
+
     /// Text at (x, y) with an explicit color, in the named font (see [uiFontRegular]).
     ///
     /// The first draw of a string rasterises it into a texture the text cache
@@ -829,7 +851,7 @@ impl App {
         if azTextCacheFind(font, size * s, text) != 0 {
             fin cached = azTextCacheTexture()
             if cached != 0 {
-                self.drawQuad2d(x, y, azTextCacheWidth(), azTextCacheAscent() + azTextCacheDescent(), 0.0, 0.0, 1.0, 1.0, r, g, b, 1.0, cached)
+                self.drawTextBitmap(cached, x, y, azTextCacheWidth(), azTextCacheAscent() + azTextCacheDescent(), r, g, b)
                 return
             }
             if azTextCacheWidth() < 0.5 then return
@@ -865,7 +887,7 @@ impl App {
                 // The cache owns the texture from here; eviction releases it.
                 azTextCacheStore(font, size * s, text, tex, widthPts, ascent, descent)
                 // Bitmap rows are top-first, matching top-left-origin UVs.
-                self.drawQuad2d(x, y, widthPts, heightPts, 0.0, 0.0, 1.0, 1.0, r, g, b, 1.0, tex)
+                self.drawTextBitmap(tex, x, y, widthPts, heightPts, r, g, b)
             }
             CGContextRelease(ctx)
         }
