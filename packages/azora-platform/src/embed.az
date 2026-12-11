@@ -62,6 +62,19 @@ inline fin embedAtKeys: Long = 1024
 /** Byte per engine key code: how many times it was pressed, wrapping - a press is never lost between frames. */
 inline fin embedAtPresses: Long = 4096
 
+// The editor owns keyboard focus. The hidden game's native event pump can
+// clear held keys on every frame, so only Studio's counters signal new presses.
+// Read the level independently to preserve continuous input and short taps.
+func readEmbeddedKeys(region: Long, state: Long, seen: Long, focused: Bool) {
+    for key: Long in 0..<2048 {
+        fin count = azPeek8(region, embedAtPresses + key)
+        fin pressed = count != azPeek8(seen, key)
+        if pressed then azPoke8(seen, key, count)
+        azPoke8(state, key, if focused then azPeek8(region, embedAtKeys + key) else 0)
+        azPoke8(state, 2048 + key, if focused && pressed then 1 else 0)
+    }
+}
+
 /** A mapped link: the file handle that keeps it open, and the mapping. */
 pack EmbedLink {
     var handle: Long = 0

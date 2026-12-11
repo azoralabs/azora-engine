@@ -19,6 +19,7 @@ pack FusionPipeline derives Clone {
 pack FusionPipelineEntry derives Clone {
     var key: String = ""
     var pipeline: FusionPipeline = .()
+    var alphaBlend: Bool = false
 }
 
 pack FusionLibrary {
@@ -38,7 +39,7 @@ func fusionReadText(path: String, limit: Int = 262144): String {
     return if blob.size > limit || !blob.ok() then "" else blob.text(0, blob.size)
 }
 
-func buildFusionPipeline(device: Long, compiled: String): FusionPipeline {
+func buildFusionPipeline(device: Long, compiled: String, alphaBlend: Bool = false): FusionPipeline {
     if device == 0 then return .(diagnostic: "A Metal device is required")
     fin library = metalShaderLibrary(device, compiled)
     if library == 0 then return .(diagnostic: "Could not load ${compiled}")
@@ -56,6 +57,14 @@ func buildFusionPipeline(device: Long, compiled: String): FusionPipeline {
     send1(descriptor, sel("setFragmentFunction:"), fragment)
     fin attachment = send1(send0(descriptor, sel("colorAttachments")), sel("objectAtIndexedSubscript:"), 0)
     send1(attachment, sel("setPixelFormat:"), 80)
+    if alphaBlend {
+        // Source-over, straight alpha. Opaque shaders retain their previous pipeline.
+        send1(attachment, sel("setBlendingEnabled:"), 1)
+        send1(attachment, sel("setSourceRGBBlendFactor:"), 4)
+        send1(attachment, sel("setDestinationRGBBlendFactor:"), 5)
+        send1(attachment, sel("setSourceAlphaBlendFactor:"), 1)
+        send1(attachment, sel("setDestinationAlphaBlendFactor:"), 5)
+    }
     send1(descriptor, sel("setDepthAttachmentPixelFormat:"), 252)
     fin diagnostic = azAlloc(8)
     if diagnostic == 0 then return .(diagnostic: "Could not allocate Metal diagnostic storage")
@@ -110,15 +119,15 @@ func releaseFusionPipeline(pipeline: FusionPipeline&) {
 }
 
 impl FusionLibrary {
-    func &.index(key: String): Int {
+    func &.index(key: String, alphaBlend: Bool = false): Int {
         for i: Int in 0..<self.items.size {
-            if self.items[i].key == key then return i
+            if self.items[i].key == key && self.items[i].alphaBlend == alphaBlend then return i
         }
         return -1
     }
 
     /** A failed shader or texture load leaves the previous pipeline active. */
-    func !.reload(device: Long, path: String): FusionPipeline {
+    func !.reload(device: Long, path: String, alphaBlend: Bool = false): FusionPipeline {
         if !fusionAssetPath(path) then return .(diagnostic: "Invalid material shader path")
         fin stem = substring(path, 0, stringLength(path) - 3)
         fin relative = "project/${stem}.metallib"
@@ -128,7 +137,7 @@ impl FusionLibrary {
         fin probe = fopen(projectLibrary, "rb")
         if probe != 0 then fclose(probe)
         fin compiled = if probe != 0 then projectLibrary else shaderFolder() + "/" + relative
-        var built = buildFusionPipeline(device, compiled)
+        var built = buildFusionPipeline(device, compiled, alphaBlend)
         if built.handle != 0 {
             built.diagnostic = loadMaterialBindings(compiled + ".bindings", self.root, device, self.queue, built)
             if built.diagnostic != "" {
@@ -137,9 +146,9 @@ impl FusionLibrary {
                 built.textures.clear()
             }
         }
-        fin index = self.index(path)
+        fin index = self.index(path, alphaBlend)
         if index < 0 {
-            fin entry: FusionPipelineEntry = .(path, built.clone())
+            fin entry: FusionPipelineEntry = .(path, built.clone(), alphaBlend)
             self.items.add(take entry)
         } else if built.handle != 0 {
             releaseFusionPipeline(self.items[index].pipeline)
@@ -148,16 +157,17 @@ impl FusionLibrary {
         return built
     }
 
-    func !.resolve(device: Long, path: String): Long {
-        fin index = self.index(path)
+    func !.resolve(device: Long, path: String, alphaBlend: Bool = false): Long {
+        fin index = self.index(path, alphaBlend)
         if index >= 0 then return self.items[index].pipeline.handle
-        return if fusionAssetPath(path) then self.reload(device, path).handle else 0
+        return if fusionAssetPath(path) then self.reload(device, path, alphaBlend).handle else 0
     }
 
     func !.reloadAll(device: Long) {
         for index: Int in 0..<self.items.size {
             fin path = self.items[index].key
-            self.reload(device, path)
+            fin alphaBlend = self.items[index].alphaBlend
+            self.reload(device, path, alphaBlend)
         }
     }
 

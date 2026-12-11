@@ -1,0 +1,55 @@
+module engine.vehicles.contacts
+
+import std.math
+import engine.core
+import engine.ecs
+import engine.math
+import engine.landscape.collision
+import engine.physics.core
+import engine.physics.d3
+import engine.physics.d3.fracture
+import engine.vehicles.handling
+
+pack VehicleSweep {
+    var position: Vec3
+    var velocity: Vec3
+    var yawImpulse: Double = 0.0
+    var impact: Impact3D = .()
+}
+
+/** Sweep both ends of a chassis, then spend the remaining time sliding or
+ * rebounding. Repeat for corners where the exit direction hits a second wall. */
+func sweepVehicle(world: World!, position: Vec3&, velocity: Vec3&, travel: Vec3&, front: Vec3&, radius: Double,
+                  centerY: Double, halfHeight: Double, mass: Double, settings: VehicleHandling&): VehicleSweep {
+    var result = VehicleSweep(position.clone(),velocity.clone())
+    var displacement = travel.clone()
+    for pass: Int in 0..<3 {
+        fin center = result.position.add(.(0.0,centerY,0.0))
+        fin a = sweepSceneCollision(world,center.add(front),displacement,radius,halfHeight)
+        fin b = sweepSceneCollision(world,center.subtract(front),displacement,radius,halfHeight)
+        if !a.hit && !b.hit {
+            result.position = result.position.add(displacement)
+            break
+        }
+        fin nose = a.hit && (!b.hit || a.t <= b.t)
+        fin contact = if nose then a else b
+        fin n = Vec3(contact.nx,contact.ny,contact.nz)
+        // A broadside strike loads both ends. Its resultant acts at the door,
+        // not at whichever wheel happened to win the tie in the sweep.
+        fin broadside = a.hit && b.hit && absReal(a.t-b.t) <= 0.02
+        fin arm = if broadside then Vec3(0.0,0.0,0.0) else if nose then front.clone() else front.scale(-1.0)
+        fin speed = -result.velocity.dot(n)
+        fin bounce = realClampTo(settings.restitution,0.0,0.4) * realClamp01((speed-1.0)/4.0)
+        fin delta = displacement.scale(contact.t)
+        if speed > result.impact.speed {
+            fin point = center.add(delta).add(arm).subtract(n.scale(radius))
+            result.impact = impactAgainst3d(contact.entity,point,n.clone(),speed,mass,bounce)
+            result.yawImpulse = arm.cross(n).y * result.impact.impulse
+        }
+        result.position = result.position.add(delta).add(n.scale(0.001))
+        result.velocity = collisionVelocity3d(result.velocity,n,bounce,settings.wallFriction)
+        displacement = collisionVelocity3d(displacement,n,bounce,settings.wallFriction).scale(1.0-contact.t)
+        if displacement.dot(displacement) < 0.00000001 then break
+    }
+    return take result
+}

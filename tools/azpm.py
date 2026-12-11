@@ -41,12 +41,68 @@ import azon  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 IMPORT_RE = re.compile(r"^\s*(?:export\s+)?import\s+(engine(?:\.[A-Za-z_][A-Za-z0-9_]*)*)\b")
+LEGACY_GAME_BINDING = re.compile(r"\b(?:fin|var|let)\s+game\s*(?::\s*GameConfig\b|=\s*GameConfig\s*\()")
+AZORA_SOURCE_TOKEN = re.compile(r'''//[^\n]*|/\*|"""[\s\S]*?"""|"(?:\\.|\$\{[^}]*\}|[^"\\])*"|'(?:\\.|[^'\\])*'|[{}]''')
+BLOCK_COMMENT_MARKER = re.compile(r"/\*|\*/")
 
 
 def load_manifest(path: str) -> dict:
     with open(path, encoding="utf-8") as source:
         text = source.read()
     return json.loads(text) if text.lstrip().startswith("{") else azon.loads(text)
+
+
+def has_legacy_game_config(source: str) -> bool:
+    """Recognize the old documented GameConfig binding at file scope."""
+    scope_depth = 0
+    top_level = []
+    end = 0
+    while token := AZORA_SOURCE_TOKEN.search(source, end):
+        if scope_depth == 0:
+            top_level.append(source[end:token.start()])
+        text = token.group()
+        end = token.end()
+        if text == "/*":
+            comment_depth = 1
+            for marker in BLOCK_COMMENT_MARKER.finditer(source, end):
+                comment_depth += 1 if marker.group() == "/*" else -1
+                if comment_depth == 0:
+                    end = marker.end()
+                    break
+            if comment_depth:
+                end = len(source)
+        elif text == "{":
+            scope_depth += 1
+            top_level.append(";")
+        elif text == "}":
+            scope_depth = max(0, scope_depth - 1)
+        elif scope_depth == 0 and not text.startswith("//"):
+            top_level.append(";")
+    if scope_depth == 0:
+        top_level.append(source[end:])
+    return LEGACY_GAME_BINDING.search(" ".join(top_level)) is not None
+
+
+def azora_string(value: str) -> str:
+    value = "".join(c for c in value if c >= " " or c in "\t\n\r\b\f")
+    return json.dumps(value, ensure_ascii=False).replace("$", r"\$")
+
+
+def scene_game_entry(project_dir: str, entry_file: str, project: dict) -> str:
+    arguments = []
+    path = os.path.join(project_dir, "src", entry_file)
+    if os.path.isfile(path):
+        with open(path, encoding="utf-8") as source:
+            if has_legacy_game_config(source.read()):
+                arguments.append("game")
+    for key, parameter in (("name", "projectName"), ("scene", "projectScene")):
+        value = project.get(key)
+        if isinstance(value, str) and value.strip():
+            arguments.append(f"{parameter}: {azora_string(value.strip())}")
+    use_camera = project.get("useSceneCamera")
+    if isinstance(use_camera, bool):
+        arguments.append(f"useSceneCamera: {'true' if use_camera else 'false'}")
+    return f"react func main() {{ runSceneGame({', '.join(arguments)}) }}"
 
 
 class Package:
@@ -173,14 +229,15 @@ def _cmd_resolve(ws: Workspace, project_dir: str) -> None:
     pkgs = ws.resolve(project_dir)
     manifest = os.path.join(project_dir, "azora.azon")
     # The project's entry file (azora.azon project.entry), main.az when it names none.
-    project = load_manifest(manifest).get("project", {}) if os.path.isfile(manifest) else {}
+    settings = load_manifest(manifest) if os.path.isfile(manifest) else {}
+    project = settings.get("project", {})
     entry_file = project.get("entry", "main.az") if isinstance(project, dict) else "main.az"
     if not isinstance(entry_file, str) or not entry_file.endswith(".az") or "/" in entry_file:
         raise SystemExit(f"azpm: project.entry must name an .az file in src, not {entry_file!r}")
     print(f"ENTRY\t{entry_file}")
-    if os.path.isfile(manifest) and "azora-game" in load_manifest(manifest).get("dependencies", {}):
+    if "azora-game" in settings.get("dependencies", {}):
         entry = os.path.join(ws.packages["azora-game"].dir, "entrypoint.az")
-        print(f"ENTRYPOINT\t{entry}")
+        print(f"ENTRYPOINT\t{entry}\t{scene_game_entry(project_dir, entry_file, project if isinstance(project, dict) else {})}")
     frameworks: list[str] = []
     libs: list[str] = []
     for pkg in pkgs:

@@ -1,0 +1,56 @@
+import std.io
+import engine.core
+import engine.ecs
+import engine.scene
+import engine.math
+import engine.landscape
+import engine.physics.d3
+import engine.render.geometry
+import engine.vehicles
+
+func panel(world: World!, x: Double): Entity {
+    fin entity = world.spawn()
+    storageInsert<Transform>(ensureStorage(world),entity,.(translation: .(x,0.0,0.0)))
+    storageInsert<Mesh3d>(ensureStorage(world),entity,.())
+    storageInsert<MeshGeometry>(ensureStorage(world),entity,.("test.sheet"))
+    return entity
+}
+
+func main() {
+    fin normal = Vec3(0.0,0.0,1.0)
+    fin sliding = collisionVelocity3d(.(30.0,0.0,-0.5),normal,0.0,0.15)
+    assert sliding.x > 29.9 && sliding.z == 0.0 panic "a graze keeps tangential speed"
+    fin rebounding = collisionVelocity3d(.(0.0,0.0,-20.0),normal,0.15,0.15)
+    assert rebounding.z > 2.99 && rebounding.z < 3.01 panic "incorrect restitution"
+    assert stableGrip(2.0,0.72,0.82,0.45) < 1.32 && stableGrip(0.4,0.72,0.82,0.45) == 0.4 panic "grip cap"
+    var world: World = .()
+    var vertices: Array<Double> = []
+    facet(vertices,.(-0.2,0.0,0.0),.(0.2,0.0,0.0),.(0.0,0.32,0.0))
+    registerGeometry(world,"test.sheet",take vertices)
+    fin wall = panel(world,7.0)
+    fin car = world.spawn()
+    fin body = panel(world,7.0)
+    world.setParent(body,car)
+    fin other = panel(world,9.0)
+    storageInsert<Fracture3D>(ensureStorage(world),wall,.(lifetime: 0.5))
+    storageInsert<CrumpleZone3D>(ensureStorage(world),body,.(maxDent: 0.25, fixedHalfLength: 0.5, fixedAbove: 0.30))
+    storageInsert<CrumpleZone3D>(ensureStorage(world),other,.())
+    fin tap = impactAgainst3d(wall,.(7.0,0.0,0.0),normal.clone(),1.0,1400.0,0.1)
+    applyMeshImpact(world,car,tap)
+    let edits = ensureStorage<InstanceGeometry>(world)
+    assert storageLength<InstanceGeometry>(edits) == 0 panic "tap damaged the mesh"
+    fin impact = impactAgainst3d(wall,.(7.0,0.0,0.0),normal.clone(),12.0,1400.0,0.1)
+    for i: Int in 0..<4 then applyMeshImpact(world,car,impact)
+    assert storageLength<Fragment3D>(ensureStorage(world)) == 1 panic "duplicate fracture"
+    assert !storageHas<InstanceGeometry>(edits,other) panic "shared geometry changed"
+    fin edit = storageGet<InstanceGeometry>(edits,body)
+    fin p = vertexAt(edit.asset.vertices,0)
+    assert p.z > 0.15 && p.distanceTo(vertexAt(edit.rest,0)) < 0.25001 panic "unbounded dent"
+    assert vertexAt(edit.asset.vertices,12).y == 0.32 panic "rigid attachment moved"
+    var ground: Array<CollisionSurface> = []
+    for i: Int in 0..<20 then simulateFragments(world,ground,gravity3d(),1.0/30.0)
+    assert storageLength<Fragment3D>(ensureStorage(world)) == 0 panic "expired debris"
+    resetDestruction(world)
+    assert storageLength<InstanceGeometry>(edits) == 0 panic "repair failed"
+    println("vehicle contacts, plastic deformation and fracture passed")
+}

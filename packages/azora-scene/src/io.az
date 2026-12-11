@@ -121,23 +121,25 @@ func componentsAzon(world: World!, entity: Entity): String {
             fin value = storageGet<C>(ensureStorage(world), entity).clone()
             var fields = ""
             inline for f in reflect<C>.fields {
-                inline if f.typeName == "Double" {
-                    fields = azonMember(fields, f.name, formatDecimal(value.${f.name}, 6))
-                }
-                inline if f.typeName == "Int" {
-                    fields = azonMember(fields, f.name, "${value.${f.name}}")
-                }
-                inline if f.typeName == "Bool" {
-                    fields = azonMember(fields, f.name, if value.${f.name} { "true" } else { "false" })
-                }
-                inline if f.typeName == "String" {
-                    fields = azonMember(fields, f.name, azonText(value.${f.name}))
-                }
-                inline if f.typeName == "Vec3" {
-                    fields = azonMember(fields, f.name, "[${formatDecimal(value.${f.name}.x, 6)}, ${formatDecimal(value.${f.name}.y, 6)}, ${formatDecimal(value.${f.name}.z, 6)}]")
-                }
-                inline if f.typeName == "Rgba" {
-                    fields = azonMember(fields, f.name, "[${formatDecimal(value.${f.name}.r, 4)}, ${formatDecimal(value.${f.name}.g, 4)}, ${formatDecimal(value.${f.name}.b, 4)}, ${formatDecimal(value.${f.name}.a, 4)}]")
+                inline if !reflect<f>.hasAnnot<SerialIgnore> {
+                    inline if f.typeName == "Double" {
+                        fields = azonMember(fields, f.name, formatDecimal(value.${f.name}, 6))
+                    }
+                    inline if f.typeName == "Int" {
+                        fields = azonMember(fields, f.name, "${value.${f.name}}")
+                    }
+                    inline if f.typeName == "Bool" {
+                        fields = azonMember(fields, f.name, if value.${f.name} { "true" } else { "false" })
+                    }
+                    inline if f.typeName == "String" {
+                        fields = azonMember(fields, f.name, azonText(value.${f.name}))
+                    }
+                    inline if f.typeName == "Vec3" {
+                        fields = azonMember(fields, f.name, "[${formatDecimal(value.${f.name}.x, 6)}, ${formatDecimal(value.${f.name}.y, 6)}, ${formatDecimal(value.${f.name}.z, 6)}]")
+                    }
+                    inline if f.typeName == "Rgba" {
+                        fields = azonMember(fields, f.name, "[${formatDecimal(value.${f.name}.r, 4)}, ${formatDecimal(value.${f.name}.g, 4)}, ${formatDecimal(value.${f.name}.b, 4)}, ${formatDecimal(value.${f.name}.a, 4)}]")
+                    }
                 }
             }
             fin serialized = reflect<C>.annotMeta<Inspectable>.serializedName
@@ -226,31 +228,35 @@ func readComponents(world: World!, entity: Entity, components: List<SerialField>
             var value = C()
             when components[at].value {
                 .Object(fields) -> {
+                    // The expanded inline branches share this scope.
+                    var slot = -1
                     inline for f in reflect<C>.fields {
-                        fin slot = memberIndex(fields, f.name)
-                        if slot >= 0 {
-                            inline if f.typeName == "Double" {
-                                value.${f.name} = serialNumberOr(fields[slot].value, value.${f.name})
-                            }
-                            inline if f.typeName == "Int" {
-                                value.${f.name} = serialNumberOr(fields[slot].value, value.${f.name} as Double) as Int
-                            }
-                            inline if f.typeName == "Bool" {
-                                value.${f.name} = serialAsBool(fields[slot].value) catch value.${f.name}
-                            }
-                            inline if f.typeName == "String" {
-                                value.${f.name} = serialAsText(fields[slot].value) catch value.${f.name}
-                            }
-                            inline if f.typeName == "Vec3" {
-                                value.${f.name}.x = serialElementOr(fields[slot].value, 0, value.${f.name}.x)
-                                value.${f.name}.y = serialElementOr(fields[slot].value, 1, value.${f.name}.y)
-                                value.${f.name}.z = serialElementOr(fields[slot].value, 2, value.${f.name}.z)
-                            }
-                            inline if f.typeName == "Rgba" {
-                                value.${f.name}.r = serialElementOr(fields[slot].value, 0, value.${f.name}.r)
-                                value.${f.name}.g = serialElementOr(fields[slot].value, 1, value.${f.name}.g)
-                                value.${f.name}.b = serialElementOr(fields[slot].value, 2, value.${f.name}.b)
-                                value.${f.name}.a = serialElementOr(fields[slot].value, 3, value.${f.name}.a)
+                        inline if !reflect<f>.hasAnnot<SerialIgnore> {
+                            slot = memberIndex(fields, f.name)
+                            if slot >= 0 {
+                                inline if f.typeName == "Double" {
+                                    value.${f.name} = serialNumberOr(fields[slot].value, value.${f.name})
+                                }
+                                inline if f.typeName == "Int" {
+                                    value.${f.name} = serialNumberOr(fields[slot].value, value.${f.name} as Double) as Int
+                                }
+                                inline if f.typeName == "Bool" {
+                                    value.${f.name} = serialAsBool(fields[slot].value) catch value.${f.name}
+                                }
+                                inline if f.typeName == "String" {
+                                    value.${f.name} = serialAsText(fields[slot].value) catch value.${f.name}
+                                }
+                                inline if f.typeName == "Vec3" {
+                                    value.${f.name}.x = serialElementOr(fields[slot].value, 0, value.${f.name}.x)
+                                    value.${f.name}.y = serialElementOr(fields[slot].value, 1, value.${f.name}.y)
+                                    value.${f.name}.z = serialElementOr(fields[slot].value, 2, value.${f.name}.z)
+                                }
+                                inline if f.typeName == "Rgba" {
+                                    value.${f.name}.r = serialElementOr(fields[slot].value, 0, value.${f.name}.r)
+                                    value.${f.name}.g = serialElementOr(fields[slot].value, 1, value.${f.name}.g)
+                                    value.${f.name}.b = serialElementOr(fields[slot].value, 2, value.${f.name}.b)
+                                    value.${f.name}.a = serialElementOr(fields[slot].value, 3, value.${f.name}.a)
+                                }
                             }
                         }
                     }

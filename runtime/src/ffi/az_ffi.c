@@ -134,6 +134,13 @@ void az_send_out_quad(int64_t obj, int64_t sel, int64_t out4 /* double[4] */) {
     o[0] = q.a; o[1] = q.b; o[2] = q.c; o[3] = q.d;
 }
 
+/* By-value CGRect return from a C function such as CTLineGetBoundsWithOptions. */
+void az_call_out_quad(int64_t address, int64_t object, int64_t options, int64_t out4) {
+    AzQuad quad = ((AzQuad (*)(const void*, unsigned long))address)(
+        (const void*)object, (unsigned long)options);
+    memcpy((void*)out4, &quad, sizeof quad);
+}
+
 /* 2-double by-value return (CGPoint/CGSize: mouseLocation…, size). */
 void az_send_out_pair(int64_t obj, int64_t sel, int64_t out2 /* double[2] */) {
     AzPair p = ((AzPair (*)(id, SEL))objc_msgSend)((id)obj, (SEL)sel);

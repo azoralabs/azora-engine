@@ -10,8 +10,12 @@ import engine.physics.core
 import engine.physics.d3
 import engine.render.scene
 import engine.render.geometry
+exposed import engine.render.destruction
 import engine.vehicles.bodywork
 import engine.landscape.collision
+exposed import engine.physics.d3.fracture
+import engine.vehicles.contacts
+exposed import engine.vehicles.handling
 exposed import engine.vehicles.drivetrain
 exposed import engine.vehicles.enginesound
 exposed import engine.vehicles.boat
@@ -43,6 +47,18 @@ pack VehicleSetup derives Clone {
     var gripScale: Double = 1.0
     @Range(min: 0.25, max: 2.0, step: 0.05)
     var brakeScale: Double = 1.0
+    /** Chassis tune relative to the selected preset. The spring's static sag
+     * is preserved when only the mass changes. */
+    @Range(min: 0.6, max: 1.6, step: 0.05)
+    var massScale: Double = 1.0
+    @Range(min: 0.7, max: 1.6, step: 0.05)
+    var springScale: Double = 1.0
+    @Range(min: 0.5, max: 1.6, step: 0.05)
+    var dampingScale: Double = 1.0
+    @Range(min: 0.0, max: 1.6, step: 0.05)
+    var antiRollScale: Double = 1.0
+    @Range(min: -0.1, max: 0.15, step: 0.01)
+    var lowerCenterOfMass: Double = 0.0
 }
 
 /** Geometry, mass, suspension, tyres and drivetrain. Metres, kilograms, newtons, seconds. */
@@ -167,6 +183,8 @@ pack Vehicle derives Clone {
     /** The motorcycle's steering head among [parts], -1 for none. */
     var head: Int = -1
     var grounded: Int = 0
+    var pedal: Double = 0.0
+    var rearSlip: Double = 0.0
     var upsideDown: Double = 0.0
     /** Steps taken; the tyres are solved in alternating order so neither side leads. */
     var steps: Int = 0
@@ -614,6 +632,22 @@ func configuredVehicle(world: World!, entity: Entity, kind: VehicleKind): Vehicl
             tuning.brakeFront *= 1.18
         }
     }
+    if kind == .Car {
+        fin mass = vehicleClamp(setup.massScale,0.6,1.6)
+        fin stiffness = vehicleClamp(setup.springScale,0.7,1.6)
+        fin dampers = mass*sqrt(stiffness)*vehicleClamp(setup.dampingScale,0.5,1.6)
+        fin bar = mass*vehicleClamp(setup.antiRollScale,0.0,1.6)
+        fin drop = vehicleClamp(setup.lowerCenterOfMass,-0.1,0.15)
+        tuning.mass *= mass
+        tuning.inertia = tuning.inertia.scale(mass)
+        tuning.spring *= mass*stiffness
+        tuning.bump *= dampers
+        tuning.rebound *= dampers
+        tuning.antiRollFront *= bar
+        tuning.antiRollRear *= bar
+        tuning.centerOfMassDrop += drop
+        tuning.mountHeight += drop
+    }
     tuning.tireGrip *= vehicleClamp(setup.gripScale,0.25,2.0)
     tuning.brakeFront *= brakes
     tuning.brakeRear *= brakes
@@ -634,6 +668,8 @@ func setVehicleKind(world: World!, entity: Entity, kind: VehicleKind) {
     storageInsert<Name>(ensureStorage(world),entity,.(if vehicle.motorcycle then "Motorcycle" else "Car"))
     vehicle.wheels = freshWheels(config)
     vehicle.steer = 0.0
+    vehicle.pedal = 0.0
+    vehicle.rearSlip = 0.0
     // The new vehicle carries on at the speed the old one had: its wheels roll
     // with the road and its engine is in the gear it would cruise in there.
     // Reset to first gear with still wheels, a switch at speed dragged the
@@ -694,20 +730,61 @@ func spawnVehicle(world: World!, start: Entity, ground: Array<CollisionSurface>&
     storageInsert<Transform>(ensureStorage(world),entity,.(translation: pos.clone()))
     storageInsert<Velocity3D>(ensureStorage(world),entity,velocity3d(.(0.0,0.0,0.0)))
     storageInsert<VehicleSetup>(ensureStorage(world),entity,take setup)
+    if storageHas<VehicleHandling>(ensureStorage(world),start) {
+        fin aids = storageGet<VehicleHandling>(ensureStorage(world),start).clone()
+        storageInsert<VehicleHandling>(ensureStorage(world),entity,take aids)
+    }
     setVehicleKind(world,entity,kind)
     return entity
 }
 
 
+/** Remove generated vehicle parts, leaving any authored children to their owner. */
+func despawnVehicle(world: World!, entity: Entity) {
+    if !world.isAlive(entity) || !storageHas<Vehicle>(ensureStorage(world),entity) then return
+    fin parts = storageGet<Vehicle>(ensureStorage(world),entity).parts.clone()
+    var i = parts.size
+    while i > 0 {
+        i--
+        despawnTree(world,parts[i])
+    }
+    world.despawn(entity)
+}
+
+/** Reuse the simulated wheel pivots and suspension with an authored body. */
+func mountVehicleBody(world: World!, entity: Entity, body: Entity, tire: String, rim: String) {
+    world.setParent(body,entity)
+    storageInsert<Transform>(ensureStorage(world),body,.())
+    let meshes = ensureStorage<MeshGeometry>(world)
+    fin state = storageGet<Vehicle>(ensureStorage(world),entity)
+    for part in state.parts {
+        fin at = storageIndexOf<MeshGeometry>(meshes,part)
+        if at < 0 then continue
+        fin name = meshes.values[at].name
+        if name == wheelRubber then meshes.values[at].name = tire
+        else if name == wheelAlloy then meshes.values[at].name = rim
+        else storageInsert<Visibility>(ensureStorage(world),part,.(visible: false))
+    }
+}
+
+/** Let gravity and the dampers take up the spawn clearance before rendering. */
+func settleVehicle(world: World!, entity: Entity, ground: Array<CollisionSurface>&, gravity: Gravity3D&) {
+    for i: Int in 0..<48 {
+        simulateVehicle(world,entity,ground,DriveInput(brake: true, footBrake: 1.0),gravity,1.0/60.0)
+    }
+}
+
 /** Records [position] and [drawn] as the pose after this step, keeping the previous one. */
-func rememberPose(vehicle: Vehicle!, position: Vec3&, drawn: Quat&, settle: Bool) {
-    vehicle.lastX = if settle then position.x else vehicle.x
-    vehicle.lastY = if settle then position.y else vehicle.y
-    vehicle.lastZ = if settle then position.z else vehicle.z
-    vehicle.lastDx = if settle then drawn.x else vehicle.dx
-    vehicle.lastDy = if settle then drawn.y else vehicle.dy
-    vehicle.lastDz = if settle then drawn.z else vehicle.dz
-    vehicle.lastDw = if settle then drawn.w else vehicle.dw
+func rememberPose(vehicle: Vehicle!, position: Vec3&, drawn: Quat&, settle: Bool, first: Bool = true) {
+    if first {
+        vehicle.lastX = if settle then position.x else vehicle.x
+        vehicle.lastY = if settle then position.y else vehicle.y
+        vehicle.lastZ = if settle then position.z else vehicle.z
+        vehicle.lastDx = if settle then drawn.x else vehicle.dx
+        vehicle.lastDy = if settle then drawn.y else vehicle.dy
+        vehicle.lastDz = if settle then drawn.z else vehicle.dz
+        vehicle.lastDw = if settle then drawn.w else vehicle.dw
+    }
     vehicle.x = position.x
     vehicle.y = position.y
     vehicle.z = position.z
@@ -785,7 +862,18 @@ func bodyPoint(config: VehicleSpec&, index: Int): Vec3 {
 inline fin bodyPointCount: Int = 16
 
 func simulateVehicle(world: World!, entity: Entity, ground: Array<CollisionSurface>&, input: DriveInput&, gravity: Gravity3D&, dt: Double) {
-    if !world.isAlive(entity) then return
+    if !world.isAlive(entity) || dt <= 0.0 then return
+    fin settings = storageGetOrDefault<VehicleHandling>(ensureStorage(world),entity,.())
+    // Keep wheel and damper integration stable even at a low game tick rate.
+    storageRemove<Impact3D>(ensureStorage(world),entity)
+    fin count = ceil(dt*60.0) as Int
+    for step: Int in 0..<count {
+        integrateVehicleStep(world,entity,ground,input,settings,gravity,dt/(count as Double),step == 0)
+    }
+}
+
+func integrateVehicleStep(world: World!, entity: Entity, ground: Array<CollisionSurface>&, raw: DriveInput&,
+                         settings: VehicleHandling&, gravity: Gravity3D&, dt: Double, first: Bool) {
     var vehicle = storageGet<Vehicle>(ensureStorage(world),entity).clone()
     fin config = configuredVehicle(world,entity,if vehicle.motorcycle then .Motorcycle else .Car)
     if vehicle.wheels.size != config.wheelCount then vehicle.wheels = freshWheels(config)
@@ -808,7 +896,10 @@ func simulateVehicle(world: World!, entity: Entity, ground: Array<CollisionSurfa
     fin forwardSpeed = motion.velocity.dot(forward)
 
     // ── Driver ──
-    fin steerTarget = vehicleClamp(input.steer,-1.0,1.0)
+    fin steerTarget = steeringDemand(settings,raw.steer,forwardSpeed)
+    vehicle.pedal = pedalPosition(settings,vehicle.pedal,raw.throttle,forwardSpeed,dt)
+    fin demand = cornerThrottle(settings,vehicle.pedal,steerTarget,forwardSpeed)
+    fin input = DriveInput(if raw.footBrake > 0.0 then 0.0 else demand,steerTarget,raw.brake,raw.footBrake)
     fin steerStep = config.steerRate*dt*(if steerTarget*vehicle.steer < 0.0 || absReal(steerTarget) < 0.01 then 1.6 else 1.0)
     vehicle.steer += vehicleClamp(steerTarget-vehicle.steer,-steerStep,steerStep)
     // The lock shrinks with speed, and a steering assist (as driving games give
@@ -913,6 +1004,12 @@ func simulateVehicle(world: World!, entity: Entity, ground: Array<CollisionSurfa
         i++
     }
 
+    // A handbrake sets the rear contact patches sliding. Only relax yaw
+    // control while the driver asks for a drift. Re-engage through the tyres.
+    fin slipDemand = if config.lean || !input.brake then 0.0 else
+        vehicleClamp(settings.handbrakeSlip,0.0,0.85)*realClamp01((absReal(forwardSpeed)-3.0)/7.0)
+    fin slipStep = dt/(if slipDemand > vehicle.rearSlip then 0.12 else vehicleClamp(settings.gripRecovery,0.1,1.0))
+    vehicle.rearSlip += vehicleClamp(slipDemand-vehicle.rearSlip,-slipStep,slipStep)
     // ── Stability control ──
     // A car turning faster than its steering asks for brakes its outer front
     // wheel and eases the engine, as an ESP does, so throttle and full lock on
@@ -922,7 +1019,8 @@ func simulateVehicle(world: World!, entity: Entity, ground: Array<CollisionSurfa
     if config.wheelCount == 4 && forwardSpeed > 4.0 && vehicle.grounded >= 3 {
         fin yawRate = motion.angular.dot(axisUp)
         fin reach = 0.9*9.81*config.tireGrip/forwardSpeed
-        fin wanted = vehicleClamp(-forwardSpeed*tan(steerAngle)/(config.rearAxle-config.frontAxle),-reach,reach)
+        fin yawLimit = reach*(1.0+vehicle.rearSlip*0.6)
+        fin wanted = vehicleClamp(-forwardSpeed*tan(steerAngle)/(config.rearAxle-config.frontAxle),-yawLimit,yawLimit)
         fin excess = yawRate-wanted
         if absReal(yawRate) > absReal(wanted)+0.06 && yawRate*excess > 0.0 {
             stabilityWheel = if yawRate > 0.0 then 1 else 0
@@ -1015,7 +1113,8 @@ func simulateVehicle(world: World!, entity: Entity, ground: Array<CollisionSurfa
             fin along = (contacts[i].heading.subtract(normal.scale(contacts[i].heading.dot(normal)))).normalized catch forward.clone()
             fin side = along.cross(normal)
             fin arm = point.subtract(position)
-            fin limit = config.tireGrip*contacts[i].hit.grip*load
+            fin mu = config.tireGrip*contacts[i].hit.grip
+            fin limit = stableGrip(mu,if config.lean then 0.0 else settings.rollLimit,config.halfTrack,rideHeight(config))*load
             fin massAlong = effectiveMass(q,config,arm,along)
             fin massSide = effectiveMass(q,config,arm,side)
             fin contactVelocity = pointVelocity(motion,arm)
@@ -1053,6 +1152,11 @@ func simulateVehicle(world: World!, entity: Entity, ground: Array<CollisionSurfa
             fy = vehicleClamp(fy,-stop,stop)
             fin crawl = vehicleClamp(1.0-absReal(vLong)/2.5,0.0,1.0)
             fy = fy*(1.0-crawl) + vehicleClamp(-vSide*massSide/dt,-limit,limit)*crawl
+            if !front && vehicle.rearSlip > 0.0 {
+                fin slipAngle = absReal(atan2(motion.velocity.dot(axisRight),realMaxOf(1.0,absReal(forwardSpeed))))
+                fin recovery = realClamp01((slipAngle-0.28)/0.42)
+                fy *= 1.0-vehicle.rearSlip*(1.0-recovery)
+            }
             // The friction circle: both together cannot exceed the grip.
             fin total = sqrt(fx*fx+fy*fy)
             if total > limit && total > 0.0 {
@@ -1135,21 +1239,21 @@ func simulateVehicle(world: World!, entity: Entity, ground: Array<CollisionSurfa
 
     // ── Integrate ──
     fin travel = motion.velocity.scale(dt).add(push.scale(0.5))
+    var impact = Impact3D()
     if storageLength<CollisionMesh>(ensureStorage(world)) > 0 {
         fin radius = config.bodyHalfWidth
-        fin halfHeight = (config.bodyHigh - config.bodyLow) * 0.5
-        fin center = position.add(.(0.0, config.bodyLow + halfHeight, 0.0))
-        fin front = forward.scale(config.bodyHalfLength - radius)
-        fin a = sweepSceneCollision(world, center.add(front), travel, radius, halfHeight)
-        fin b = sweepSceneCollision(world, center.subtract(front), travel, radius, halfHeight)
-        fin contact = if a.hit && (!b.hit || a.t <= b.t) then a else b
-        if contact.hit {
-            position = position.add(travel.scale(realMaxOf(contact.t - 0.002, 0.0)))
-            fin normal: Vec3 = .(contact.nx, contact.ny, contact.nz)
-            fin closing = motion.velocity.dot(normal)
-            if closing < 0.0 then motion.velocity = motion.velocity.subtract(normal.scale(closing))
-        } else {
-            position = position.add(travel)
+        fin halfHeight = (config.bodyHigh-config.bodyLow)*0.5
+        fin front = forward.scale(config.bodyHalfLength-radius)
+        fin hit = sweepVehicle(world,position,motion.velocity,travel,front,radius,
+            config.bodyLow+halfHeight,halfHeight,config.mass,settings)
+        position = hit.position.clone()
+        motion.velocity = hit.velocity.clone()
+        if hit.impact.speed > 0.0 {
+            impact = hit.impact.clone()
+            if !config.lean {
+                fin yaw = hit.yawImpulse/config.inertia.y
+                motion.angular.y += realClampTo(yaw*0.25,-0.75,0.75)
+            }
         }
     } else {
         position = position.add(travel)
@@ -1213,11 +1317,19 @@ func simulateVehicle(world: World!, entity: Entity, ground: Array<CollisionSurfa
         storageInsert<Transform>(ensureStorage<Transform>(world),vehicle.parts[vehicle.head],
             Transform(.(0.0,0.48,config.frontAxle+0.06),.(0.0,-vehicle.wheels[0].steer/degreesToRadians,0.0),.(1.0,1.0,1.0)))
     }
-    rememberPose(vehicle,drawnPosition,drawn,false)
+    rememberPose(vehicle,drawnPosition,drawn,false,first)
     storageInsert<Transform3D>(ensureStorage(world),entity,.(position.clone(),euler.clone(),.(1.0,1.0,1.0)))
     storageInsert<Velocity3D>(ensureStorage(world),entity,.(motion.velocity.clone(),motion.angular.clone()))
     storageInsert<Transform>(ensureStorage(world),entity,.(drawnPosition.clone(),euler.scale(1.0/degreesToRadians),.(1.0,1.0,1.0)))
     storageInsert<Vehicle>(ensureStorage(world),entity,take vehicle)
+    if impact.target.isValid {
+        applyMeshImpact(world,entity,impact)
+        let hits = ensureStorage<Impact3D>(world)
+        fin previous = storageIndexOf<Impact3D>(hits,entity)
+        if previous < 0 || hits.values[previous].energy < impact.energy {
+            storageInsert<Impact3D>(hits,entity,take impact)
+        }
+    }
 }
 
 

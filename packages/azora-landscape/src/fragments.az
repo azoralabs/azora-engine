@@ -1,0 +1,72 @@
+module engine.landscape.fragments
+
+import std.math
+import engine.core
+import engine.ecs
+import engine.math
+import engine.scene
+import engine.landscape.collision
+import engine.physics.core
+import engine.physics.d3
+import engine.physics.d3.fracture
+
+// Small debris interacts with the static scene only. Sweeping the floor from
+// the previous height keeps fast shards on the correct deck of a viaduct.
+func moveFragment(world: World!, ground: Array<CollisionSurface>&, gravity: Gravity3D&,
+                  piece: Fragment3D!, pose: Transform3D!, velocity: Velocity3D!, radius: Double, dt: Double) {
+    applyGravity3d(velocity,gravity,gravityScale(),dt)
+    applyDamping3d(velocity,damping(0.18,0.65),dt)
+    fin travel = velocity.linear.scale(dt)
+    fin wall = sweepSceneCollision(world,pose.position,travel,radius,radius)
+    var next = pose.position.add(travel)
+    if wall.hit {
+        fin n = Vec3(wall.nx,wall.ny,wall.nz)
+        velocity.linear = collisionVelocity3d(velocity.linear,n,piece.restitution,0.32)
+        next = pose.position.add(travel.scale(wall.t)).add(n.scale(0.002))
+    }
+    fin top = realMaxOf(next.y,pose.position.y)+radius
+    fin floor = castLandscape(ground,.(next.x,top,next.z),.(0.0,-1.0,0.0),top-next.y+radius)
+    if floor.hit && next.y <= floor.py+radius {
+        next.y = floor.py+radius
+        fin n = Vec3(floor.nx,floor.ny,floor.nz)
+        velocity.linear = collisionVelocity3d(velocity.linear,n,piece.restitution,0.59)
+        velocity.angular = velocity.angular.scale(0.76)
+        if velocity.linear.length < 0.24 && velocity.angular.length < 0.55 {
+            piece.sleeping = true
+            velocity.linear = .(0.0,0.0,0.0)
+            velocity.angular = .(0.0,0.0,0.0)
+        }
+    }
+    pose.position = take next
+    pose.rotation = pose.rotation.add(velocity.angular.scale(dt))
+}
+
+/** Call once per world tick, independently of the number of impact sources. */
+func simulateFragments(world: World!, ground: Array<CollisionSurface>&, gravity: Gravity3D&, dt: Double) {
+    let pieces = ensureStorage<Fragment3D>(world)
+    var i = storageLength<Fragment3D>(pieces)
+    if i == 0 || dt <= 0.0 then return
+    let poses = ensureStorage<Transform3D>(world)
+    let motions = ensureStorage<Velocity3D>(world)
+    fin steps = ceil(dt*60.0) as Int
+    while i > 0 {
+        i--
+        fin entity = storageEntityAt<Fragment3D>(pieces,i)
+        let piece: Fragment3D! = pieces.values[i]
+        piece.remaining -= dt
+        if piece.remaining <= 0.0 {
+            world.despawn(entity)
+            continue
+        }
+        if piece.sleeping then continue
+        let pose: Transform3D! = poses.values[storageIndexOf<Transform3D>(poses,entity)]
+        let velocity: Velocity3D! = motions.values[storageIndexOf<Velocity3D>(motions,entity)]
+        fin radius = storageGet<Collider3D>(ensureStorage(world),entity).radius
+        for step: Int in 0..<steps {
+            moveFragment(world,ground,gravity,piece,pose,velocity,radius,dt/(steps as Double))
+            if piece.sleeping then break
+        }
+        storageInsert<Transform>(ensureStorage(world),entity,.(translation: pose.position.clone(),
+            rotation: pose.rotation.scale(1.0/degreesToRadians)))
+    }
+}

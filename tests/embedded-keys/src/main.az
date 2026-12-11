@@ -1,0 +1,54 @@
+module embeddedKeysTest
+
+import std.io
+import engine.input
+import engine.io
+import engine.objc
+import engine.platform.embed
+
+func main() {
+    fin region = azAlloc(embedHeaderBytes)
+    fin state = azAlloc(4096)
+    fin seen = azAlloc(2048)
+    defer {
+        azFree(seen)
+        azFree(state)
+        azFree(region)
+    }
+    for i: Long in 0..<2048 {
+        azPoke8(region,embedAtKeys+i,0)
+        azPoke8(region,embedAtPresses+i,0)
+        azPoke8(seen,i,0)
+    }
+    fin key = KeyCode.C.value as Long
+    var switches = 0
+    for press: Int in 1..5 {
+        azPoke8(region,embedAtKeys+key,1)
+        azPoke8(region,embedAtPresses+key,press)
+        for frame: Int in 0..<120 {
+            // The embedded process is inactive while Studio has keyboard focus.
+            azPoke8(state,key,0)
+            readEmbeddedKeys(region,state,seen,true)
+            assert azPeek8(state,key) == 1 panic "lost held key"
+            if azPeek8(state,2048+key) != 0 then switches++
+            assert switches == press panic "repeated camera switch"
+        }
+        azPoke8(region,embedAtKeys+key,0)
+        readEmbeddedKeys(region,state,seen,true)
+        assert azPeek8(state,key) == 0 && azPeek8(state,2048+key) == 0 panic "key release"
+    }
+    // A very short tap between frames is still a single press.
+    azPoke8(region,embedAtPresses+key,6)
+    readEmbeddedKeys(region,state,seen,true)
+    assert azPeek8(state,key) == 0 && azPeek8(state,2048+key) == 1 panic "lost tap"
+    azPoke8(region,embedAtPresses+key,255)
+    azPoke8(region,embedAtKeys+key,1)
+    readEmbeddedKeys(region,state,seen,false)
+    assert azPeek8(state,key) == 0 && azPeek8(state,2048+key) == 0 panic "unfocused input"
+    readEmbeddedKeys(region,state,seen,true)
+    assert azPeek8(state,2048+key) == 0 panic "phantom press on focus"
+    azPoke8(region,embedAtPresses+key,0)
+    readEmbeddedKeys(region,state,seen,true)
+    assert azPeek8(state,2048+key) == 1 panic "counter rollover"
+    println("embedded keys hold continuously and press once")
+}

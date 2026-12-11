@@ -66,6 +66,8 @@ pack RoadJunction derives Clone {
     var radius: Double = 12.0
     @Range(min: 3.0, max: 24.0, step: 0.5)
     var carriageway: Double = 8.0
+    var crosswalks: Bool = false
+    var trafficLights: Bool = false
 }
 
 pack RoadKnot derives Clone {
@@ -484,9 +486,79 @@ func junctionCorner(site: RoadJunctionSite&, radius: Double, step: Int): Vec3 {
     return .(site.center.x+reach*(cx*x+sz*z),site.center.y+0.06,site.center.z+reach*(cx*z-sz*x))
 }
 
+/** Position on one of the oriented approaches. The local +Z arm is the
+ * branch of a T. The remaining two arms follow the through road. */
+func approachPoint(site: RoadJunctionSite&, angle: Double, along: Double, lateral: Double, height: Double): Vec3 {
+    fin a = site.yaw + angle
+    return .(site.center.x+sin(a)*along+cos(a)*lateral,site.center.y+height,
+             site.center.z+cos(a)*along-sin(a)*lateral)
+}
+
+func signalBox(data: Array<RoadTriangle>!, site: RoadJunctionSite&, angle: Double,
+               along: Double, lateral: Double, low: Double, high: Double, w: Double, d: Double) {
+    fin a = approachPoint(site,angle,along+d,lateral-w,low)
+    fin b = approachPoint(site,angle,along+d,lateral+w,low)
+    fin c = approachPoint(site,angle,along-d,lateral+w,low)
+    fin e = approachPoint(site,angle,along-d,lateral-w,low)
+    fin lift = Vec3(0.0,high-low,0.0)
+    fin p = a.add(lift)
+    fin q = b.add(lift)
+    fin r = c.add(lift)
+    fin s = e.add(lift)
+    bridgeFace(data,a,b,q,p,5)
+    bridgeFace(data,b,c,r,q,5)
+    bridgeFace(data,c,e,s,r,5)
+    bridgeFace(data,e,a,p,s,5)
+    bridgeFace(data,p,q,r,s,5)
+    bridgeFace(data,e,c,b,a,5)
+}
+
+/** The paint, poles and heads share the site rotation and width. Only the
+ * supporting road triangles participate in tyre contact and terrain grading. */
+func junctionApproaches(data: Array<RoadTriangle>!, site: RoadJunctionSite&, radius: Double) {
+    fin half = roadLimit(site.config.carriageway*0.5,1.5,radius)
+    fin width = half*2.0-0.8
+    fin count = ceil(width/0.93) as Int
+    fin stride = width/(count as Double)
+    fin start = half+0.74
+    fin end = start+2.55
+    fin arms = if site.config.kind == 1 then 4 else 3
+    for arm: Int in 0..<arms {
+        fin angle = ((arm-1) as Double)*1.5707963267948966
+        if site.config.crosswalks {
+            for i: Int in 0..<count {
+                fin left = -width*0.5+((i as Double)+0.22)*stride
+                fin right = left+0.56*stride
+                roadQuad(data,approachPoint(site,angle,start,left,0.082),approachPoint(site,angle,end,left,0.082),
+                    approachPoint(site,angle,end,right,0.082),approachPoint(site,angle,start,right,0.082),1,0.0)
+            }
+        }
+        if !site.config.trafficLights then continue
+        fin x = -half-0.84
+        fin z = end+0.67
+        signalBox(data,site,angle,z,x,-0.25,3.55,0.081,0.081)
+        signalBox(data,site,angle,z,x,2.52,4.23,0.34,0.22)
+        fin through = arm == 0 || arm == 2
+        for lamp: Int in 0..<3 {
+            fin y = 3.91-0.535*(lamp as Double)
+            fin material = (if through then 6 else 9)+lamp
+            signalBox(data,site,angle,z+0.31,x,y+0.217,y+0.258,0.27,0.16)
+            for i: Int in 0..<12 {
+                fin a = (i as Double)*0.5235987755982988
+                fin b = a+0.5235987755982988
+                fin p = approachPoint(site,angle,z+0.236,x,y)
+                fin q = approachPoint(site,angle,z+0.236,x+0.205*cos(a),y+0.205*sin(a))
+                fin r = approachPoint(site,angle,z+0.236,x+0.205*cos(b),y+0.205*sin(b))
+                data.add(RoadTriangle(p.x,p.y,p.z,q.x,q.y,q.z,r.x,r.y,r.z,material,0.0))
+            }
+        }
+    }
+}
+
 func junctionGeometry(triangles: Array<RoadTriangle>!, site: RoadJunctionSite&, paint: Bool = true) {
     fin radius = roadLimit(site.config.radius, 3.0, 60.0)
     fin ring = site.config.kind == 2
+    if paint && !ring && (site.config.crosswalks || site.config.trafficLights) then junctionApproaches(triangles,site,radius)
     fin inner = if ring then roadLimit(radius-site.config.carriageway,1.0,radius-1.0) else 0.0
     for i: Int in 0..<64 {
         fin outerA = if ring then junctionRing(site.center,radius,i) else junctionCorner(site,radius,i)

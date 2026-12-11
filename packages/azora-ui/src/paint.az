@@ -40,6 +40,12 @@ import engine.ui.node
 import engine.ui.compose
 import engine.ui.systems
 
+func paintTextTop(app: App&, text: String, size: Double, style: TextStyle&, rect: Rect&, inset: Padding&): Double {
+    if !style.centerInk then return rect.y + (rect.height - app.uiTextHeight(size)) * 0.5
+    fin midY = rect.y + inset.top + (rect.height - inset.top - inset.bottom) * 0.5
+    return app.uiTextInkTop(text, size, paintFontName(style.font), midY)
+}
+
 func paintBackground(app: App!, x: Double, y: Double, w: Double, h: Double, radius: Double, top: Rgba, bottom: Rgba) {
     if w <= 0.0 || h <= 0.0 then return
     if bottom.a >= 0.0 {
@@ -114,11 +120,10 @@ func paintTree(
             fin width = app.uiTextWidthFont(label.value, size, font)
             fin inset = storageGetOrDefault<Padding>(store(pass), node, .())
             fin x = if style.align == 0 then rect.x + inset.start else if style.align == 2 then rect.x + rect.width - inset.end - width else rect.x + (rect.width - width) * 0.5
-            fin height = app.uiTextHeight(size)
             app.uiTextFont(
                 label.value
                 x
-                rect.y + (rect.height - height) * 0.5
+                paintTextTop(app, label.value, size, style, rect, inset)
                 size
                 style.r, style.g, style.b
                 font
@@ -305,7 +310,8 @@ func recordTree(
             fin inset = storageGetOrDefault<Padding>(store(pass), node, .())
             fin x = if style.align == 0 then rect.x + inset.start else if style.align == 2 then rect.x + rect.width - inset.end - width else rect.x + (rect.width - width) * 0.5
             fin height = app.uiTextHeight(size)
-            list.ops.add(PaintOp(2, x, rect.y + (rect.height - height) * 0.5, width, height,
+            fin y = paintTextTop(app, label.value, size, style, rect, inset)
+            list.ops.add(PaintOp(2, x, y, width, height,
                 style.r, style.g, style.b, style.alpha, 0.0, size
                 false, 0.0, 0.0, 0.0, 0.0, clipTop, clipBottom, label.value, style.font))
         }

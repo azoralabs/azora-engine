@@ -1,0 +1,119 @@
+module engine.physics.d3.fracture
+
+import std.math
+import engine.core
+import engine.ecs
+import engine.math
+import engine.scene
+import engine.physics.core
+import engine.physics.d3
+
+/** Strongest solid contact in a physics tick. Normal points away from the struck surface.
+ * Energy is the incident kinetic energy in the contact normal, in joules. */
+@Component
+pack Impact3D derives Clone {
+    var target: Entity = .(-1,0)
+    var point: Vec3 = .(0.0,0.0,0.0)
+    var normal: Vec3 = .(0.0,0.0,0.0)
+    var speed: Double = 0.0
+    var impulse: Double = 0.0
+    var energy: Double = 0.0
+}
+
+/** Breakable facing over a load-bearing collider. Each authored triangle is a cell. */
+@Component
+@Inspectable(title: "Fracture 3D", serializedName: "Fracture3D", icon: "box", category: "Physics")
+pack Fracture3D derives Clone {
+    var thresholdJoules: Double = 18000.0
+    var radius: Double = 1.4
+    var thickness: Double = 0.09
+    var density: Double = 2100.0
+    var lifetime: Double = 5.0
+    var restitution: Double = 0.26
+}
+
+/** Persistent, bounded local plastic deformation of a body's mesh. */
+@Component
+@Inspectable(title: "Crumple Zone 3D", serializedName: "CrumpleZone3D", icon: "box", category: "Physics")
+pack CrumpleZone3D derives Clone {
+    var thresholdJoules: Double = 12000.0
+    var radius: Double = 1.35
+    var maxDent: Double = 0.32
+    /** Buckling of the sheet across the direction of compression. */
+    @Range(min: 0.0, max: 0.6, step: 0.01)
+    var folding: Double = 0.25
+    /** Optional rigid attachment along the local Z axis, e.g. the cabin sill.
+     * Zero span leaves the entire surface free to deform. */
+    var fixedHalfLength: Double = 0.0
+    var fixedAbove: Double = 0.0
+}
+
+@Component
+pack Fragment3D {
+    var remaining: Double
+    var restitution: Double
+    var sleeping: Bool = false
+}
+
+func impactAgainst3d(target: Entity, point: Vec3, normal: Vec3, speed: Double, mass: Double, restitution: Double): Impact3D {
+    fin approach = realMaxOf(0.0,speed)
+    fin momentum = approach * realMaxOf(0.0,mass)
+    return .(target,point,normal,approach,momentum*(1.0+realClamp01(restitution)),0.5*momentum*approach)
+}
+
+/** A normal impulse with Coulomb-limited sliding friction. A graze keeps tangential speed. */
+func collisionVelocity3d(velocity: Vec3&, normal: Vec3&, restitution: Double, friction: Double): Vec3 {
+    fin speed = -velocity.dot(normal)
+    if speed <= 0.0 then return velocity.clone()
+    fin tangent = slide3d(velocity.clone(),normal.clone())
+    fin loss = realClamp01(friction) * (1.0+realClamp01(restitution)) * speed
+    fin fraction = realClamp01(loss/realMaxOf(0.00001,tangent.length))
+    return bounce3d(velocity.clone(),normal.clone(),restitution).subtract(tangent.scale(fraction))
+}
+
+/** Potential fracture work after overcoming the material's yield threshold. */
+func damageFraction3d(energy: Double, threshold: Double): Double {
+    fin yieldEnergy = realMaxOf(1.0,threshold)
+    return realClamp01((energy-yieldEnergy)/(yieldEnergy*5.0))
+}
+
+/** Ease plastic strain to zero at a rigid attachment to avoid a torn seam. */
+func crumpleWeight3d(local: Vec3&, settings: CrumpleZone3D&): Double {
+    if settings.fixedHalfLength <= 0.0 then return 1.0
+    fin distance = realMaxOf(absReal(local.z)-settings.fixedHalfLength,settings.fixedAbove-local.y)
+    fin t = realClamp01(distance/0.28)
+    return t*t*(3.0-2.0*t)
+}
+
+/** Plastic work moves the panel along the contact normal. Compressed material
+ * buckles across that normal, so the hood folds as the bumper is pushed in.
+ * Use the undeformed point for the envelope and crease phase. Coincident
+ * vertices on adjacent triangles always move together, including on repeat hits. */
+func crumplePoint3d(rest: Vec3&, current: Vec3&, hit: Impact3D&, radius: Double,
+                    limit: Double, strength: Double, folding: Double): Vec3 {
+    fin delta = rest.subtract(hit.point)
+    fin envelope = realClamp01(1.0-delta.dot(delta)/(radius*radius))
+    fin n = hit.normal.&
+    fin depth = delta.dot(n)
+    fin across = delta.subtract(n.scale(depth))
+    fin up = Vec3(0.0,1.0,0.0).subtract(n.scale(n.y))
+    fin side = up.cross(n)
+    fin phase = (depth*15.0+across.dot(side)*2.8+across.y*3.0)/radius
+    fin crease = sin(phase-0.65)*realClampTo(folding,0.0,0.6)
+    fin amount = limit*strength*envelope*envelope
+    fin push = n.scale(amount*(0.92+0.12*cos(phase)))
+    fin buckle = up.scale(amount*crease).add(side.scale(amount*crease*0.24))
+    fin offset = current.subtract(rest).add(push).add(buckle)
+    return rest.add(offset.scale(realMinOf(1.0,limit/realMaxOf(0.00001,offset.length))))
+}
+
+/** Transfer a small fraction of impact work into the detached mass. */
+func ejectFragment3d(body: RigidBody3D&, direction: Vec3&, work: Double, spin: Vec3): Velocity3D {
+    var velocity = velocity3d(.(0.0,0.0,0.0))
+    if body.inverseMass <= 0.0 then return take velocity
+    fin speed = realMinOf(13.0,sqrt(2.0*realMaxOf(work,0.0)*body.inverseMass))
+    fin unit = direction.normalized catch Vec3(0.0,1.0,0.0)
+    applyToVelocity3d(velocity,unit.scale(speed/body.inverseMass),.Impulse,body.inverseMass,0.0)
+    if !body.fixedRotation then velocity.angular = spin.scale(speed)
+    return take velocity
+}

@@ -739,6 +739,7 @@ impl App {
         let store = ensureStorage<Mesh3d>(world)
         let sources = ensureStorage<MeshGeometry>(world)
         let streamed = ensureStorage<Streamed>(world)
+        let edits = ensureStorage<InstanceGeometry>(world)
         for i: Int in 0..<self.gpu.sceneMeshes.rows.size {
             fin slot = self.gpu.sceneMeshes.meshSlots[i]
             fin model = self.gpu.sceneMeshes.models[slot].&
@@ -753,7 +754,9 @@ impl App {
             fin turned = if store.values[row].shape == 2 then mat4Mul(model, mat4RotationZ(1.5707963267948966)) else copyMat4(model)
             if storageHas<MeshGeometry>(sources,entity) {
                 fin path = storageGet<MeshGeometry>(sources,entity).name
-                fin geometry = if storageHas<Streamed>(streamed, entity) then
+                fin edit = storageIndexOf<InstanceGeometry>(edits,entity)
+                fin geometry = if edit >= 0 then uploadGeometry(edits.values[edit].asset,self.gpu.device)
+                    else if storageHas<Streamed>(streamed, entity) then
                     self.streamedSceneMesh(world, entity, path)
                     else sceneGeometry(world,self.gpu.device,path)
                 self.drawMeshPipeline(geometry,turned,color.r,color.g,color.b,pipeline,emission: sceneEmission(world,entity))
@@ -1337,6 +1340,8 @@ func roadLayout(world: World!, scratch: Long): Long {
             layout = roadKeyPart(layout, site.kind as Long)
             layout = roadKeyReal(layout, site.radius, scratch)
             layout = roadKeyReal(layout, site.carriageway, scratch)
+            layout = roadKeyPart(layout, if site.crosswalks then 1 else 0)
+            layout = roadKeyPart(layout, if site.trafficLights then 1 else 0)
             layout = roadKeyPlacement(layout, pose, scratch)
             layout = roadKeyMaterial(layout, roadMaterialAsset(world, entity))
         }
@@ -1397,7 +1402,11 @@ impl App {
             self.gpu.roads.surfaces.add(uploadRoadMesh(self.gpu.device,self.gpu.roads.network,asset,0,ranges[start].first,ranges[end-1].limit))
             start = end
         }
-        for material: Int in 1..<5 {
+        var materials = 5
+        for junction in self.gpu.roads.network.junctions {
+            if junction.config.trafficLights then materials = 12
+        }
+        for material: Int in 1..<materials {
             fin mesh = uploadRoadMesh(self.gpu.device,self.gpu.roads.network,"",material,0,self.gpu.roads.network.triangles.size)
             self.gpu.roads.buffers.add(mesh.buffer)
             self.gpu.roads.counts.add(mesh.count)
@@ -1415,6 +1424,18 @@ impl App {
         self.drawMesh(.(self.gpu.roads.buffers[1],self.gpu.roads.counts[1]),model,0.93,0.73,0.25)
         self.drawMesh(.(self.gpu.roads.buffers[2],self.gpu.roads.counts[2]),model,0.37,0.39,0.4)
         self.drawMesh(.(self.gpu.roads.buffers[3],self.gpu.roads.counts[3]),model,0.53,0.56,0.57)
+        if self.gpu.roads.buffers.size < 11 then return
+        self.drawMesh(.(self.gpu.roads.buffers[4],self.gpu.roads.counts[4]),model,0.115,0.14,0.17)
+        // The through route has priority, closed side streets stay red.
+        for lens: Int in 0..<6 {
+            fin lit = lens == 2 || lens == 3
+            fin tint = if lens % 3 == 0 then Vec3(1.0,0.085,0.035) else
+                if lens % 3 == 1 then Vec3(1.0,0.62,0.08) else Vec3(0.035,1.0,0.55)
+            fin gain: Double = if lit then 1.0 else 0.19
+            fin i = 5+lens
+            self.drawMeshPipeline(.(self.gpu.roads.buffers[i],self.gpu.roads.counts[i]),model,
+                tint.x*gain,tint.y*gain,tint.z*gain,0,lighting: !lit,emission: if lit then 0.7 else 0.0)
+        }
     }
 
     /** Shares the exact cut and fill algorithm used by vehicle contact. */

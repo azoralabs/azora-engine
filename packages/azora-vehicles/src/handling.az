@@ -1,0 +1,57 @@
+module engine.vehicles.handling
+
+import engine.core
+import engine.ecs
+import engine.scene
+import engine.physics.core
+
+/** Optional driver aids, authored on the start and copied to each spawned vehicle. */
+@Component
+@Inspectable(title: "Vehicle Handling", serializedName: "VehicleHandling", icon: "gamepad-2", category: "Vehicles", order: 40)
+pack VehicleHandling derives Clone {
+    /** Time to apply full throttle from rest, in seconds. Zero preserves analog input. */
+    @Range(min: 0.0, max: 1.0, step: 0.01)
+    var pedalTime: Double = 0.0
+    @Range(min: 0.0, max: 1.0, step: 0.01)
+    var steeringReduction: Double = 0.0
+    @Range(min: 0.0, max: 1.0, step: 0.01)
+    var cornerThrottleCut: Double = 0.0
+    /** Limit contact grip to a fraction of the static rollover threshold. Zero disables. */
+    @Range(min: 0.0, max: 1.0, step: 0.01)
+    var rollLimit: Double = 0.0
+    @Range(min: 0.0, max: 0.4, step: 0.01)
+    var restitution: Double = 0.0
+    @Range(min: 0.0, max: 1.0, step: 0.01)
+    var wallFriction: Double = 0.0
+    /** Additional lateral breakaway on a locked rear axle. */
+    @Range(min: 0.0, max: 0.85, step: 0.05)
+    var handbrakeSlip: Double = 0.0
+    @Range(min: 0.1, max: 1.0, step: 0.05)
+    var gripRecovery: Double = 0.35
+}
+
+func pedalPosition(settings: VehicleHandling&, pedal: Double, target: Double, speed: Double, dt: Double): Double {
+    fin demand = realClampTo(target,-1.0,1.0)
+    if settings.pedalTime <= 0.0 then return demand
+    fin releasing = absReal(demand) < absReal(pedal) || demand * speed < 0.0
+    fin delta = dt * (if releasing then 2.5 else 1.0) / settings.pedalTime
+    return pedal + realClampTo(demand - pedal,-delta,delta)
+}
+
+func steeringDemand(settings: VehicleHandling&, steer: Double, speed: Double): Double {
+    fin fast = realClamp01((absReal(speed) - 12.0)/22.0)
+    return realClampTo(steer,-1.0,1.0) * (1.0 - realClamp01(settings.steeringReduction) * fast)
+}
+
+func cornerThrottle(settings: VehicleHandling&, pedal: Double, steer: Double, speed: Double): Double {
+    if pedal <= 0.0 then return pedal
+    fin fast = realClamp01((speed - 12.0)/13.0)
+    return pedal * (1.0 - realClamp01(settings.cornerThrottleCut) * fast * absReal(steer))
+}
+
+// Tyre force times CoM height must stay below weight times half-track.
+// Never add grip on a slippery surface or force the chassis upright in the air.
+func stableGrip(mu: Double, fraction: Double, halfTrack: Double, height: Double): Double {
+    if fraction <= 0.0 then return mu
+    return realMinOf(mu,realClamp01(fraction)*halfTrack/realMaxOf(height,0.2))
+}

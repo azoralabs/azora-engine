@@ -1,0 +1,221 @@
+module engine.render.destruction
+
+import std.math
+import std.traits
+import engine.core
+import engine.ecs
+import engine.math
+import engine.scene
+import engine.scene.transforms
+import engine.render.geometry
+exposed import engine.landscape.fragments
+import engine.physics.core
+import engine.physics.d3
+import engine.physics.d3.fracture
+
+// A cell is lifted directly from the source mesh. Its vertices are in world
+// metres so scaled and rotated instances produce the same physical density.
+pack FractureCell {
+    fin a: Vec3
+    fin b: Vec3
+    fin c: Vec3
+    fin center: Vec3
+    fin index: Int
+}
+
+@Component
+pack DamagedMesh {
+    var count: Int = 0
+}
+
+func damageModel(world: World!, entity: Entity): Mat4 {
+    fin size = storageGetOrDefault<Mesh3d>(ensureStorage(world),entity,.()).size
+    return mat4Mul(worldMatrix(world,entity),mat4Scale(size,size,size))
+}
+
+func meshPoint(m: Mat4&, p: Vec3&): Vec3 =
+    .(m.m00*p.x+m.m01*p.y+m.m02*p.z+m.m03,
+      m.m10*p.x+m.m11*p.y+m.m12*p.z+m.m13,
+      m.m20*p.x+m.m21*p.y+m.m22*p.z+m.m23)
+
+func vertexAt(vertices: Array<Double>&, at: Int): Vec3 = .(vertices[at],vertices[at+1],vertices[at+2])
+
+func putVertex(vertices: Array<Double>!, at: Int, p: Vec3&) {
+    vertices[at] = p.x
+    vertices[at+1] = p.y
+    vertices[at+2] = p.z
+}
+
+func facet(data: Array<Double>!, a: Vec3&, b: Vec3&, c: Vec3&) {
+    fin n = b.subtract(a).cross(c.subtract(a)).normalized catch Vec3(0.0,1.0,0.0)
+    for p in [a.clone(),b.clone(),c.clone()] {
+        data.add(p.x)
+        data.add(p.y)
+        data.add(p.z)
+        data.add(n.x)
+        data.add(n.y)
+        data.add(n.z)
+    }
+}
+
+func spawnCell(world: World!, cell: FractureCell&, hit: Impact3D&, material: StandardMaterial&,
+               settings: Fracture3D&, work: Double) {
+    fin a = cell.a.subtract(cell.center)
+    fin b = cell.b.subtract(cell.center)
+    fin c = cell.c.subtract(cell.center)
+    fin depth = realClampTo(settings.thickness,0.01,0.5)
+    fin cross = b.subtract(a).cross(c.subtract(a))
+    fin normal = cross.normalized catch hit.normal.clone()
+    fin back = normal.scale(-depth)
+    fin u = a.add(back)
+    fin v = b.add(back)
+    fin w = c.add(back)
+    var vertices: Array<Double> = []
+    facet(vertices,a,b,c)
+    facet(vertices,w,v,u)
+    facet(vertices,a,u,v)
+    facet(vertices,a,v,b)
+    facet(vertices,b,v,w)
+    facet(vertices,b,w,c)
+    facet(vertices,c,w,u)
+    facet(vertices,c,u,a)
+
+    fin mass = realMaxOf(0.05,0.5*cross.length*depth*realMaxOf(1.0,settings.density))
+    fin reach = realMaxOf(a.length,realMaxOf(b.length,c.length))+depth
+    fin radius = realClampTo(reach*0.36,0.045,0.38)
+    fin collider = sphereCollider3d(radius)
+    fin body = rigidBody3d(.Dynamic,collider,mass,false)
+    // Deterministic dispersion keeps identical impacts reproducible.
+    fin phase = (cell.index as Double)*2.39996323
+    fin lateral = Vec3(-hit.normal.z,0.0,hit.normal.x)
+    fin direction = hit.normal.scale(0.65).add(cell.center.subtract(hit.point).scale(0.95))
+        .add(lateral.scale(sin(phase)*0.43)).add(.(0.0,1.1+0.38*cos(phase),0.0))
+    fin velocity = ejectFragment3d(body,direction,work,.(sin(phase),cos(phase),sin(phase*0.41)))
+    fin origin = cell.center.add(hit.normal.scale(radius+depth))
+    fin piece = world.spawn()
+    storageInsert<Fragment3D>(ensureStorage(world),piece,.(realClampTo(settings.lifetime,0.1,30.0),realClamp01(settings.restitution)))
+    storageInsert<Collider3D>(ensureStorage(world),piece,take collider)
+    storageInsert<RigidBody3D>(ensureStorage(world),piece,take body)
+    storageInsert<Velocity3D>(ensureStorage(world),piece,take velocity)
+    storageInsert<Transform3D>(ensureStorage(world),piece,transform3d(origin.clone()))
+    storageInsert<Transform>(ensureStorage(world),piece,.(translation: origin.clone()))
+    storageInsert<Mesh3d>(ensureStorage(world),piece,.())
+    storageInsert<MeshGeometry>(ensureStorage(world),piece,.("azora.fragment",reach))
+    storageInsert<InstanceGeometry>(ensureStorage(world),piece,.(GeometryAsset("azora.fragment",take vertices)))
+    storageInsert<StandardMaterial>(ensureStorage(world),piece,material.clone())
+}
+
+func fractureSurface(world: World!, hit: Impact3D&, settings: Fracture3D&, root: String) {
+    fin strength = damageFraction3d(hit.energy,settings.thresholdJoules)
+    fin budget = 64-storageLength<Fragment3D>(ensureStorage(world))
+    if strength <= 0.0 || budget <= 0 || !editGeometry(world,hit.target,root) then return
+    fin model = damageModel(world,hit.target)
+    fin radius = realClampTo(settings.radius,0.05,12.0)*(0.35+0.65*sqrt(strength))
+    var cells: Array<FractureCell> = []
+    let edits = ensureStorage<InstanceGeometry>(world)
+    let asset: GeometryAsset! = edits.values[storageIndexOf<InstanceGeometry>(edits,hit.target)].asset
+    for i: Int in 0..<(asset.vertices.size/18) {
+        fin at = i*18
+        fin a = meshPoint(model,vertexAt(asset.vertices,at))
+        fin b = meshPoint(model,vertexAt(asset.vertices,at+6))
+        fin c = meshPoint(model,vertexAt(asset.vertices,at+12))
+        fin center = a.add(b).add(c).scale(1.0/3.0)
+        fin d = center.subtract(hit.point)
+        if d.dot(d) > radius*radius then continue
+        if b.subtract(a).cross(c.subtract(a)).length < 0.00001 then continue
+        cells.add(FractureCell(take a,take b,take c,take center,i))
+        // Preserve the topology and vertex indices used by authored materials.
+        fin p = vertexAt(asset.vertices,at)
+        putVertex(asset.vertices,at+6,p)
+        putVertex(asset.vertices,at+12,p)
+        if cells.size >= budget || cells.size >= 24 then break
+    }
+    if cells.size == 0 {
+        if !storageHas<DamagedMesh>(ensureStorage(world),hit.target) then storageRemove<InstanceGeometry>(edits,hit.target)
+        return
+    }
+    invalidateGeometry(asset)
+    storageInsert<DamagedMesh>(ensureStorage(world),hit.target,.(cells.size))
+    fin material = storageGetOrDefault<StandardMaterial>(ensureStorage(world),hit.target,.())
+    fin work = 0.065*(hit.energy-settings.thresholdJoules)/(cells.size as Double)
+    // Spawning can grow the geometry and material storages. Do it only after
+    // finishing all writes to the original mesh.
+    for cell in cells then spawnCell(world,cell,hit,material,settings,work)
+}
+
+func dentSurface(world: World!, entity: Entity, hit: Impact3D&, settings: CrumpleZone3D&, root: String) {
+    fin strength = damageFraction3d(hit.energy,settings.thresholdJoules)
+    if strength <= 0.0 || !editGeometry(world,entity,root) then return
+    fin model = damageModel(world,entity)
+    fin inverse = mat4Inverse(model)
+    fin radius = realClampTo(settings.radius,0.05,12.0)
+    fin limit = realClampTo(settings.maxDent,0.0,radius*0.5)
+    let edits = ensureStorage<InstanceGeometry>(world)
+    let edit: InstanceGeometry! = edits.values[storageIndexOf<InstanceGeometry>(edits,entity)]
+    if edit.rest.size == 0 then edit.rest = edit.asset.vertices.clone()
+    var moved = 0
+    for i: Int in 0..<(edit.rest.size/18) {
+        var changed = false
+        for j: Int in 0..<3 {
+            fin at = i*18+j*6
+            fin local = vertexAt(edit.rest,at)
+            fin weight = crumpleWeight3d(local,settings)
+            if weight <= 0.0 then continue
+            fin rest = meshPoint(model,local)
+            fin delta = rest.subtract(hit.point)
+            fin falloff = 1.0-delta.dot(delta)/(radius*radius)
+            if falloff <= 0.0 then continue
+            fin current = meshPoint(model,vertexAt(edit.asset.vertices,at))
+            fin dent = crumplePoint3d(rest,current,hit,radius,limit*weight,sqrt(strength),settings.folding)
+            putVertex(edit.asset.vertices,at,meshPoint(inverse,dent))
+            changed = true
+            moved++
+        }
+        if changed {
+            fin a = vertexAt(edit.asset.vertices,i*18)
+            fin b = vertexAt(edit.asset.vertices,i*18+6)
+            fin c = vertexAt(edit.asset.vertices,i*18+12)
+            fin n = b.subtract(a).cross(c.subtract(a)).normalized catch vertexAt(edit.rest,i*18+3)
+            for k: Int in 0..<3 then putVertex(edit.asset.vertices,i*18+k*6+3,n)
+        }
+    }
+    if moved > 0 {
+        invalidateGeometry(edit.asset)
+        storageInsert<DamagedMesh>(ensureStorage(world),entity,.(moved))
+    } else if !storageHas<DamagedMesh>(ensureStorage(world),entity) {
+        storageRemove<InstanceGeometry>(edits,entity)
+    }
+}
+
+/** Deliver a contact from any physics body to its own panels and the struck object. */
+func applyMeshImpact(world: World!, body: Entity, hit: Impact3D&, root: String = ".") {
+    let targets = ensureStorage<Fracture3D>(world)
+    if storageHas<Fracture3D>(targets,hit.target) {
+        fin settings = storageGet<Fracture3D>(targets,hit.target).clone()
+        fractureSurface(world,hit,settings,root)
+    }
+    let panels = ensureStorage<CrumpleZone3D>(world)
+    for i: Int in 0..<storageLength<CrumpleZone3D>(panels) {
+        if hit.energy <= panels.values[i].thresholdJoules then continue
+        fin entity = storageEntityAt<CrumpleZone3D>(panels,i)
+        var owner = entity
+        var depth = 0
+        while owner.isValid && owner != body && depth < 64 {
+            owner = world.getParent(owner)
+            depth++
+        }
+        if owner == body then dentSurface(world,entity,hit,panels.values[i],root)
+    }
+}
+
+/** Restore all damaged instances and reclaim debris without reloading the scene. */
+func resetDestruction(world: World!) {
+    let pieces = ensureStorage<Fragment3D>(world)
+    while storageLength<Fragment3D>(pieces) > 0 then world.despawn(storageEntityAt<Fragment3D>(pieces,storageLength<Fragment3D>(pieces)-1))
+    let damaged = ensureStorage<DamagedMesh>(world)
+    while storageLength<DamagedMesh>(damaged) > 0 {
+        fin entity = storageEntityAt<DamagedMesh>(damaged,storageLength<DamagedMesh>(damaged)-1)
+        storageRemove<InstanceGeometry>(ensureStorage(world),entity)
+        storageRemove<DamagedMesh>(damaged,entity)
+    }
+}

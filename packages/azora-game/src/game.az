@@ -33,7 +33,7 @@ exposed import engine.gizmos
 exposed import engine.platform
 import std.os::{envVar}
 
-/** A scene game declares one configuration named game in its entry module. */
+/** Engine defaults, or optional program-defined settings for a scene game. */
 pack GameConfig {
     fin title: String
     fin width: Int = 1280
@@ -394,7 +394,12 @@ func physicsRateOf(config: GameConfig&): Int {
     return if asked >= 10 && asked <= 1000 then asked else config.physicsRate
 }
 
-react func runSceneGame(config: GameConfig&)
+react func runSceneGame(
+    config: GameConfig& = .("Azora", useSceneCamera: true)
+    projectName: String = ""
+    projectScene: String = ""
+    useSceneCamera: Bool? = null
+)
 in assert config.physicsRate > 0 && config.maxFrameSeconds > 0.0 panic "invalid game clock"
 scope {
     fin plan = systemPlan()
@@ -402,7 +407,8 @@ scope {
     enterWorkingDirectory()
     var world: World = .()
     fin embeddedScene = envVar("AZORA_EMBED_SCENE")
-    fin scene = if envVar("AZORA_EMBED") != "" && embeddedScene != "" then embeddedScene else config.scene
+    fin scene = if envVar("AZORA_EMBED") != "" && embeddedScene != "" then embeddedScene
+        else if projectScene != "" && config.scene == "scene.azscene" then projectScene else config.scene
     var file = readFile(scene)
     fin loaded = file.ok() && readScene(world, file.text(0, file.size)) >= 0
     file.release()
@@ -411,7 +417,7 @@ scope {
         return
     }
     migrateAtmosphereClocks(world)
-    var window = appInit(config.title, config.width, config.height)
+    var window = appInit(if projectName != "" then projectName else config.title, config.width, config.height)
     if !window.ok then return
     defer { window.shutdown() }
     window.setFusionRoot(".")
@@ -424,7 +430,7 @@ scope {
     var audio = audioOutputOpen()
     defer { audio.close() }
     var frame: Game = .(world, window, overlay, audio)
-    if config.useSceneCamera {
+    if useSceneCamera ?? config.useSceneCamera {
         var view = frame.camera.clone()
         if frameSceneCamera(world, view) then frame.camera = take view
     }

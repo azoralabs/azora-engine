@@ -937,6 +937,23 @@ impl App {
         CFRelease(line)
         return ascent + descent
     }
+
+    /** Top of a text bitmap whose visible glyphs should be centered at [midY]. */
+    func &.uiTextInkTop(text: String, size: Double, font: String, midY: Double): Double {
+        fin scratch = self.gpu.scratch
+        fin line = ctLineCreate(text, size, scratch, font)
+        if line == 0 then return midY - size * 0.5
+        defer { CFRelease(line) }
+        fin ascent = azPeekF64(scratch, 3848)
+        fin bounds = azSym("CTLineGetBoundsWithOptions")
+        if bounds != 0 {
+            // kCTLineBoundsUseGlyphPathBounds. Core Text measures y from the baseline.
+            azCallOutQuad(bounds, line, 8, scratch + 3872)
+            fin height = azPeekF64(scratch, 3896)
+            if height > 0.0 then return midY - ascent + azPeekF64(scratch, 3880) + height * 0.5
+        }
+        return midY - (ascent + azPeekF64(scratch, 3856)) * 0.5
+    }
 }
 
 /// Writes one 2D vertex (pos2, uv2, rgba4 — 8 floats) at [off].

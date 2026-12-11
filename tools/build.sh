@@ -114,13 +114,14 @@ RESOLVE="$("$PYTHON_BIN" "$LIB_DIR/tools/azpm.py" resolve "$PROJECT_DIR")"
 
 NATIVE_FLAGS=""
 ENTRYPOINT=""
+ENTRY_MAIN=""
 ENTRY_FILE="main.az"
 # The staged package directories: what a package interface precompiles.
 PACKAGE_DIRS=""
 while IFS=$'\t' read -r kind a b; do
     case "$kind" in
         ENTRY) ENTRY_FILE="$a" ;;
-        ENTRYPOINT) ENTRYPOINT="$a" ;;
+        ENTRYPOINT) ENTRYPOINT="$a"; ENTRY_MAIN="$b" ;;
         STAGE)
             mkdir -p "$SRC_DIR/$b"
             cp "$a/"*.az "$SRC_DIR/$b/" 2>/dev/null || true
@@ -148,6 +149,7 @@ fi
 if [ -n "$ENTRYPOINT" ]; then
     printf '\n' >> "$ENTRY_SOURCE"
     cat "$ENTRYPOINT" >> "$ENTRY_SOURCE"
+    printf '\n%s\n' "$ENTRY_MAIN" >> "$ENTRY_SOURCE"
 fi
 
 if [ "$ACTION" = "inspect" ]; then

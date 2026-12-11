@@ -513,16 +513,18 @@ func dockShowFirst(world: World!, node: Entity) {
 /**
  * The main window's layout built from every `@Panel`: the left area beside
  * the centre, the bottom area under it, the right area beside both.
+ * [bottomSpansLeft] extends the bottom area beneath the left dock as well.
  */
-func dockDefaultLayout(world: World!): Entity {
+func dockDefaultLayout(world: World!, bottomSpansLeft: Bool = false): Entity {
     fin seeds = dockSeeds()
     fin left = dockAreaTree(world, seeds, 0)
     fin right = dockAreaTree(world, seeds, 1)
     fin bottom = dockAreaTree(world, seeds, 2)
     fin center = dockAreaTree(world, seeds, 3)
-    fin middle = dockJoin(world, center, bottom, true, 0.72)
+    fin upper = if bottomSpansLeft then dockJoin(world, left, center, false, 0.22) else center
+    fin middle = dockJoin(world, upper, bottom, true, 0.72)
     fin withRight = dockJoin(world, middle, right, false, 0.76)
-    fin top = dockJoin(world, left, withRight, false, 0.2)
+    fin top = if bottomSpansLeft then withRight else dockJoin(world, left, withRight, false, 0.2)
     fin root = world.spawn()
     storageInsert<DockRoot>(ensureStorage(world), root, .())
     dockAttach(world, root, ::invalid, 0)

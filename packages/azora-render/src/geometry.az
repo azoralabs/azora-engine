@@ -71,7 +71,10 @@ func sceneGeometry(world: World!, device: Long, name: String): Mesh {
     fin i = geometryIndex(world,name)
     if i < 0 then return Mesh(0,0)
     let assets = ensureStorage<GeometryAsset>(world)
-    let asset: GeometryAsset! = assets.values[i]
+    return uploadGeometry(assets.values[i],device)
+}
+
+func uploadGeometry(asset: GeometryAsset!, device: Long): Mesh {
     if asset.buffer == 0 && asset.vertices.size > 0 {
         fin bytes = azAlloc((asset.vertices.size as Long)*4)
         if bytes == 0 then return Mesh(0,0)
@@ -101,4 +104,42 @@ func geometryReach(world: World!, name: String): Double {
         asset.reach = sqrt(farthest)
     }
     return asset.reach
+}
+
+/** Per-instance geometry for runtime edits. Shared project assets stay immutable.
+ * Despawning a fragment or removing the override releases its private buffer. */
+@Component
+pack InstanceGeometry {
+    var asset: GeometryAsset
+    var rest: Array<Double> = []
+}
+
+func invalidateGeometry(asset: GeometryAsset!) {
+    if asset.buffer != 0 then send0(asset.buffer,sel("release"))
+    asset.buffer = 0
+    asset.reach = -1.0
+}
+
+/** Make a writable copy on the first edit only. */
+func editGeometry(world: World!, entity: Entity, root: String): Bool {
+    let edits = ensureStorage<InstanceGeometry>(world)
+    if storageHas<InstanceGeometry>(edits,entity) then return true
+    if !storageHas<MeshGeometry>(ensureStorage(world),entity) then return false
+    fin name = storageGet<MeshGeometry>(ensureStorage(world),entity).name
+    var data: Array<Double> = []
+    if endsWith(name,".azmesh") {
+        if !projectAssetPath(name) then return false
+        var file = readFile("${root}/${name}")
+        defer { file.release() }
+        fin bytes = file.size-8
+        if bytes <= 0 || bytes > 33554432 || bytes % 72 != 0 || !file.matches(0,"AZM1") then return false
+        for i: Int in 0..<(bytes/4) then data.add(azPeekF32(file.data,(8+i*4) as Long))
+    } else {
+        fin source = geometryIndex(world,name)
+        if source < 0 then return false
+        data = ensureStorage<GeometryAsset>(world).values[source].vertices.clone()
+        if data.size == 0 then return false
+    }
+    storageInsert<InstanceGeometry>(edits,entity,.(GeometryAsset(name,take data)))
+    return true
 }
