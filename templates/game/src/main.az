@@ -40,6 +40,7 @@ import engine.platform
 import engine.render
 import engine.ui
 import std.traits
+import std.math
 
 // ── The scene ────────────────────────────────────────────────────────────
 //
@@ -64,15 +65,17 @@ impl GameSystem for Scene {
         fin dt = app.deltaTime()
 
         // Camera: WASD + QE movement, arrow-key look.
-        self.cam.update(app, dt, 5.0, 1.8)
+        if app.keyJustPressed(.R) then self.cam = cameraDefault()
+        self.cam.update(app, dt, if app.keyDown(.Shift) then 12.0 else 5.0, 1.8)
         app.applyCamera(self.cam)
 
         // A cube slowly spinning above the ground.
-        fin spin = mat4Mul(mat4Translation(0.0, 0.75, 0.0), mat4RotationY(app.timeNow() * 0.8))
+        fin t = app.timeNow()
+        fin spin = mat4Mul(mat4Translation(0.0, 0.94 + sin(t * 2.2) * 0.18, 0.0), mat4RotationY(t * 0.8))
         app.drawMesh(self.cube, spin, 0.92, 0.47, 0.20)
         app.drawMesh(self.ground, mat4Identity(), 0.20, 0.24, 0.30)
 
-        app.uiText("WASD move   Q/E up-down   arrows look   ESC quit", 16.0, 16.0, 13.0)
+        app.uiText("WASD move   Shift boost   R reset   Q/E up-down   arrows look   ESC quit", 16.0, 16.0, 13.0)
 
         if app.keyPressed(.Escape) then app.quit()
     }

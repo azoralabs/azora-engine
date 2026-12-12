@@ -28,6 +28,7 @@
 module game
 
 import engine
+import std.math
 
 bridge .C {
     func @foreignName("arc4random_uniform")(bound: Int): Int
@@ -70,11 +71,13 @@ func main() {
     var playerY: Double = 300.0
     var velX: Double = 0.0
     var velY: Double = 0.0
+    var grace: Double = 0.0
+    var buffered: Double = 0.0
     var best = 0
     var alive = true
 
     while app.frame() {
-        fin dt = app.deltaTime()
+        fin dt = if app.deltaTime() > 0.05 then 0.05 else app.deltaTime()
         fin w = app.width() as Double
         fin h = app.height() as Double
 
@@ -83,9 +86,10 @@ func main() {
             var target: Double = 0.0
             if app.keyDown(.D) || app.keyDown(.Right) then target = 250.0
             if app.keyDown(.A) || app.keyDown(.Left) then target = -180.0
-            velX += (target - velX) * 10.0 * dt
+            velX += (target - velX) * (1.0 - exp(-10.0 * dt))
 
             // ── Physics ──
+            fin oldFeet = playerY + playerSize
             velY += 1500.0 * dt
             playerX += velX * dt
             playerY += velY * dt
@@ -94,7 +98,7 @@ func main() {
             var grounded = false
             for i: Int in 0..<platformCount {
                 fin bottom = playerY + playerSize
-                if velY >= 0.0 && bottom >= py[i] - 2.0 && bottom <= py[i] + 16.0 {
+                if velY >= 0.0 && oldFeet <= py[i] + 0.01 && bottom >= py[i] {
                     if playerX + playerSize > px[i] && playerX < px[i] + pw[i] {
                         playerY = py[i] - playerSize
                         velY = 0.0
@@ -103,7 +107,13 @@ func main() {
                 }
             }
 
-            if grounded && (app.keyPressed(.Space) || app.keyPressed(.Up)) then velY = -620.0
+            grace = if grounded then 0.10 else grace - dt
+            buffered = if app.keyJustPressed(.Space) || app.keyJustPressed(.Up) then 0.13 else buffered - dt
+            if buffered > 0.0 && grace > 0.0 {
+                velY = -620.0
+                buffered = 0.0
+                grace = 0.0
+            }
 
             // Fell off the world.
             if playerY > h + 80.0 then alive = false
@@ -111,12 +121,17 @@ func main() {
             // ── Recycle platforms that scrolled far behind ──
             fin camLeft = playerX - 260.0
             var rightmost: Double = 0.0
+            var lastY = py[0]
             for j: Int in 0..<platformCount {
-                if px[j] + pw[j] > rightmost then rightmost = px[j] + pw[j]
+                if px[j] + pw[j] > rightmost {
+                    rightmost = px[j] + pw[j]
+                    lastY = py[j]
+                }
             }
             for k: Int in 0..<platformCount {
                 if px[k] + pw[k] < camLeft - 80.0 {
-                    regenPlatform(px, py, pw, k, rightmost, py[k])
+                    regenPlatform(px, py, pw, k, rightmost, lastY)
+                    lastY = py[k]
                     rightmost = px[k] + pw[k]
                 }
             }
@@ -130,7 +145,8 @@ func main() {
                 playerY = 300.0
                 velX = 0.0
                 velY = 0.0
-                best = 0
+                grace = 0.0
+                buffered = 0.0
                 alive = true
             }
         }

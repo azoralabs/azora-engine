@@ -53,7 +53,7 @@ func main() {
     fin origin: Vec3 = .(0.0, 0.0, 0.0)
 
     // CPU: 100 a second for one second, living ten: a hundred alive.
-    var rate: ParticleEmitter = .(simulation: 0, capacity: 500, rate: 100.0, lifeMin: 10.0, lifeMax: 10.0, spread: 0.0, gravity: 0.0, drag: 0.0)
+    var rate: ParticleEmitter = .(simulation: .CPU, capacity: 500, rate: 100.0, lifeMin: 10.0, lifeMax: 10.0, spread: 0.0, gravity: 0.0, drag: 0.0)
     var cpu = particleSystem(device, queue, 500, false)
     var view = downView(block, 0, 0, 0.1, 0.0)
     for i: Int in 0..<10 then cpu.simulate(pipes, rate, view, origin)
@@ -64,7 +64,7 @@ func main() {
     report("cpuRateSpawn", alive == 100, alive as Double)
 
     // CPU: one particle thrown up at 5 m/s under gravity, stepped like the GPU (velocity, then position).
-    var thrown = ParticleEmitter(simulation: 0, capacity: 1, rate: 10.0, lifeMin: 10.0, lifeMax: 10.0, velocity: .(0.0, 5.0, 0.0),
+    var thrown = ParticleEmitter(simulation: .CPU, capacity: 1, rate: 10.0, lifeMin: 10.0, lifeMax: 10.0, velocity: .(0.0, 5.0, 0.0),
         spread: 0.0, gravity: 9.81, drag: 0.0, wind: 0.0)
     var one = particleSystem(device, queue, 1, false)
     view = downView(block, 0, 0, 0.1, 0.0)
@@ -96,8 +96,8 @@ func main() {
     report("gpuMatchesCpu", pipes.ready && absValue(gpuY - expectedY) < 0.001, gpuY - expectedY)
 
     // GPU camera box: after the eye moves 100 m east every drop is around it.
-    var rain = ParticleEmitter(simulation: 1, capacity: 4096, spawn: 3, extent: .(9.0, 9.0, 9.0), lifeMin: 1.0, lifeMax: 1.0,
-        spread: 0.0, terminalSpeed: 8.0, drag: 20.0, wind: 1.0, collision: 0)
+    var rain = ParticleEmitter(simulation: .GPU, capacity: 4096, spawn: .CameraBox, extent: .(9.0, 9.0, 9.0), lifeMin: 1.0, lifeMax: 1.0,
+        spread: 0.0, terminalSpeed: 8.0, drag: 20.0, wind: 1.0, collision: .None)
     var drops = particleSystem(device, queue, 4096, true)
     view = downView(block, 0, 0, 1.0 / 60.0, 0.0)
     step(queue, drops, pipes, rain, view, origin)
@@ -131,7 +131,7 @@ func main() {
     send0(send1(clearing, sel("renderCommandEncoderWithDescriptor:"), pass), sel("endEncoding"))
     send0(clearing, sel("commit"))
     send0(clearing, sel("waitUntilCompleted"))
-    rain.collision = 1
+    rain.collision = .Kill
     rain.extent = Vec3(4.0, 12.0, 4.0)
     var falling = particleSystem(device, queue, 4096, true, 2048)
     view = downView(block, 0, depth, 1.0 / 60.0, 0.0)
@@ -151,7 +151,7 @@ func main() {
     report("depthHitsRecorded", hits > 0 && absValue(hitY) < 0.05, hitY)
 
     // Those hits become splashes: a ring and droplets for each.
-    var splash: ParticleEmitter = .(simulation: 1, capacity: 8192, lifeMin: 0.3, lifeMax: 0.3, gravity: 9.81, drag: 0.0, wind: 0.0, sizeStart: 0.02)
+    var splash: ParticleEmitter = .(simulation: .GPU, capacity: 8192, lifeMin: 0.3, lifeMax: 0.3, gravity: 9.81, drag: 0.0, wind: 0.0, sizeStart: 0.02)
     var splashes = particleSystem(device, queue, 8192, true)
     fin commands = send0(queue, sel("commandBuffer"))
     view.commands = commands

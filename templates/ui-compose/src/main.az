@@ -54,6 +54,7 @@ inline fin actionGreen = 2
 inline fin actionBlue = 3
 inline fin actionSlate = 4
 inline fin actionAddRow = 5
+inline fin actionRemoveRow = 6
 
 /** The group the recolourable shapes carry, and the query selects on. */
 inline fin swatchGroup = 1
@@ -81,7 +82,8 @@ react func ui(
     // the shapes; what a click *means* to the description lives here, next to
     // the `remember` cells it writes.
     when input.value.action {
-        actionAddRow -> rows = rows + 1
+        actionAddRow -> rows++
+        actionRemoveRow -> if rows > 1 then rows--
         actionRed -> tint = "red"
         actionGreen -> tint = "green"
         actionBlue -> tint = "blue"
@@ -133,6 +135,12 @@ react func ui(
                     action: actionAddRow
                 ) {
                     Text("Add row")
+                }
+                Button(
+                    modifier: swatch(0.38, 0.29, 0.49)
+                    action: actionRemoveRow
+                ) {
+                    Text("Remove row")
                 }
             }
 
@@ -216,7 +224,7 @@ func respond(world: World&, input: Res<UiInput>) {
  * The rows come from a query over the world - `queryAll` asks it for every live
  * entity, and each `queryWith` narrows that answer to the rows carrying one
  * more component. Nothing here names a shape or walks a storage: what is
- * recoloured is whatever carries both a tag and a paint, so a s hape composed
+ * recoloured is whatever carries both a tag and a paint, so a shape composed
  * anywhere by anyone is included.
  */
 @System(phase: .Update, interval: .Every(5.seconds))

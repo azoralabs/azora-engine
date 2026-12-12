@@ -1,3 +1,27 @@
+import std.math
+import engine.core
+import engine.ecs
 import engine.game
+import engine.input
+import engine.vehicles.workshop
 
-fin game: GameConfig = .("Azora 3D Project")
+fin game: GameConfig = .("Azora 3D Project",useSceneCamera: true)
+
+/** Navigate an empty scene with the same controls used after placing objects. */
+@System(phase: .Update)
+func navigate(frame: Game!, pilots: @query [VehiclePilot&,PilotMotion&]) {
+    while pilots.hasNext() {
+        let row = pilots.next()
+        if row.1.chaseCamera && row.2.active then return
+    }
+    let app: App! = frame.window
+    if app.keyJustPressed(.R) {
+        if !frameSceneCamera(frame.world,frame.camera) then frame.camera = .()
+        return
+    }
+    fin ahead = pilotAxis(app.keyDown(.W),app.keyDown(.S))
+    fin right = pilotAxis(app.keyDown(.D),app.keyDown(.A))
+    fin up = pilotAxis(app.keyDown(.E),app.keyDown(.Q))
+    fin length = sqrt(ahead*ahead+right*right+up*up)
+    if length > 0.0 then frame.camera.fly(ahead/length,right/length,up/length,frame.time.deltaSecs,app.keyDown(.Shift))
+}

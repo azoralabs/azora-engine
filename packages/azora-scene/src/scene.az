@@ -26,17 +26,27 @@
  * editor names a component, so one declared in a game's own source appears the
  * same way these do.
  *
- * Field hints (`@Range`, `@Choice`, `@Hidden`) sit on the field they describe and
+ * Field hints (`@Range`, `@Hidden`) sit on the field they describe and
  * are read back at compile time with `reflect<f>.annotMeta<Range>.step`.
  */
 module engine.scene
 
 import std.traits
+import std.string
 import std.math
 import std.serializer::{SerialIgnore}
 import engine.core
 import engine.ecs
 import engine.math
+
+@SceneEnum
+enum MeshShape: Int { Cube(0) Sphere(1) Cylinder(2) Plane(3) }
+
+@SceneEnum
+enum CameraProjection: Int { Perspective(0) Orthographic(1) }
+
+@SceneEnum
+enum LightKind: Int { Directional(0) Point(1) Spot(2) }
 
 // ── Editor hints ────────────────────────────────────────────────────────
 
@@ -67,10 +77,14 @@ annot @Range for .Field {
     fin step: Double = 0.1
 }
 
-/** An `Int` field that picks one of [options], separated by `|`. */
+/** An Int-valued enum with contiguous cases starting at zero. Scene files
+ * store the case name. Values are used only for iteration and GPU layouts. */
 @Experimental(since: "0.1")
-annot @Choice for .Field {
-    fin options: String = ""
+annot @SceneEnum for .Enum
+
+func sceneCaseName(qualified: String): String {
+    fin dot = indexOf(qualified,".")
+    return if dot < 0 then qualified else substring(qualified,dot+1,stringLength(qualified))
 }
 
 /** A field an editor leaves out. It is still saved. */
@@ -114,8 +128,7 @@ pack Visibility derives Clone {
 @Component
 @Inspectable(title: "Mesh", icon: "box", category: "Rendering", order: 10)
 pack Mesh3d derives Clone {
-    @Choice(options: "Cube|Sphere|Cylinder|Plane")
-    var shape: Int = 0
+    var shape: MeshShape = .Cube
     @Range(min: 0.01, max: 1000.0, step: 0.05)
     var size: Double = 1.0
 }
@@ -145,8 +158,7 @@ pack FusionMaterial derives Clone {
 @Component
 @Inspectable(title: "Camera", icon: "video", category: "Rendering", order: 12)
 pack Camera3d derives Clone {
-    @Choice(options: "Perspective|Orthographic")
-    var projection: Int = 0
+    var projection: CameraProjection = .Perspective
     @Range(min: 5.0, max: 170.0, step: 0.5)
     var fov: Double = 60.0
     @Range(min: 0.001, max: 100.0, step: 0.01)
@@ -173,8 +185,7 @@ pack Camera3d derives Clone {
 @Component
 @Inspectable(title: "Light", icon: "sun", category: "Lighting", order: 13)
 pack Light3d derives Clone {
-    @Choice(options: "Directional|Point|Spot")
-    var kind: Int = 0
+    var kind: LightKind = .Directional
     var color: Rgba = .(1.0, 0.957, 0.878, 1.0)
     @Range(min: 0.0, max: 100.0, step: 0.05)
     var intensity: Double = 1.0

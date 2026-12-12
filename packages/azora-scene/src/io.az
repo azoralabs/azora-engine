@@ -125,6 +125,11 @@ func componentsAzon(world: World!, entity: Entity): String {
                     inline if f.typeName == "Double" {
                         fields = azonMember(fields, f.name, formatDecimal(value.${f.name}, 6))
                     }
+                    inline for E in reflect<*>.withAnnot<SceneEnum> {
+                        inline if f.typeName == reflect<E>.declName {
+                            fields = azonMember(fields, f.name, azonText(sceneCaseName("${value.${f.name}}")))
+                        }
+                    }
                     inline if f.typeName == "Int" {
                         fields = azonMember(fields, f.name, "${value.${f.name}}")
                     }
@@ -236,6 +241,22 @@ func readComponents(world: World!, entity: Entity, components: List<SerialField>
                             if slot >= 0 {
                                 inline if f.typeName == "Double" {
                                     value.${f.name} = serialNumberOr(fields[slot].value, value.${f.name})
+                                }
+                                inline for E in reflect<*>.withAnnot<SceneEnum> {
+                                    inline if f.typeName == reflect<E>.declName {
+                                        fin choice = serialAsText(fields[slot].value) catch ""
+                                        var index = 0
+                                        while true {
+                                            fin candidate = index as? E
+                                            if candidate == null then break
+                                            fin item = candidate ?? value.${f.name}
+                                            if sceneCaseName("${item}") == choice {
+                                                value.${f.name} = item
+                                                break
+                                            }
+                                            index++
+                                        }
+                                    }
                                 }
                                 inline if f.typeName == "Int" {
                                     value.${f.name} = serialNumberOr(fields[slot].value, value.${f.name} as Double) as Int

@@ -73,7 +73,7 @@ func assembleArena(world: World!, start: Entity): ArenaSimulation {
     for row: Int in 0..<storageLength<Collision>(colliders) {
         fin entity = storageEntityAt<Collision>(colliders, row)
         fin config = colliders.values[row].&
-        if !config.enabled || (config.shape != 1 && config.shape != 2) || !storageHas<Mesh3d>(meshes, entity) then continue
+        if !config.enabled || (config.shape != .Box && config.shape != .Ramp) || !storageHas<Mesh3d>(meshes, entity) then continue
         fin model = worldMatrix(world, entity)
         fin halfSize = storageGet<Mesh3d>(meshes, entity).size * 0.5
         fin half = Vec3(absReal(model.m00) + absReal(model.m01) + absReal(model.m02),
@@ -81,11 +81,11 @@ func assembleArena(world: World!, start: Entity): ArenaSimulation {
             absReal(model.m20) + absReal(model.m21) + absReal(model.m22)).scale(halfSize)
         fin center: Vec3 = .(model.m03, model.m13, model.m23)
         fin rigid = storageIndexOf<RigidBody>(bodies, entity)
-        if config.shape == 1 && rigid >= 0 {
+        if config.shape == .Box && rigid >= 0 {
             fin mass = realMaxOf(bodies.values[rigid].mass, 0.01)
             moving.add(arenaCollider(entity, center, take half, inverseMassFor(.Dynamic, mass)))
         } else {
-            solids.add(arenaCollider(entity, center, take half, ramp: config.shape == 2))
+            solids.add(arenaCollider(entity, center, take half, ramp: config.shape == .Ramp))
         }
     }
     return .(take moving, take solids, sceneGravity(world))
@@ -100,6 +100,8 @@ func resetArena(arena: ArenaSimulation!) {
         body.supported = false
     }
     arena.grounded = false
+    arena.grace = 0.0
+    arena.jumpBuffer = 0.0
 }
 
 /** The ramp's occupied column at the body's uphill edge. */
@@ -157,10 +159,18 @@ func collideMoving(a: ArenaCollider!, b: ArenaCollider!) {
 
 func stepArena(arena: ArenaSimulation!, motion: Vec3&, jump: Bool, dt: Double) {
     let player: ArenaCollider! = arena.moving[0]
-    player.velocity.x = motion.x
-    player.velocity.z = motion.z
-    fin canStep = arena.grounded && !jump
-    if jump && arena.grounded then player.velocity.y = 5.15
+    fin response = 1.0-exp(-dt*(if arena.grounded then 25.0 else 8.0))
+    player.velocity.x += (motion.x-player.velocity.x)*response
+    player.velocity.z += (motion.z-player.velocity.z)*response
+    arena.grace = if arena.grounded then 0.1 else realMaxOf(0.0,arena.grace-dt)
+    arena.jumpBuffer = if jump then 0.14 else realMaxOf(0.0,arena.jumpBuffer-dt)
+    fin launch = arena.grace > 0.0 && arena.jumpBuffer > 0.0
+    fin canStep = arena.grounded && !launch
+    if launch {
+        player.velocity.y = 5.15
+        arena.grace = 0.0
+        arena.jumpBuffer = 0.0
+    }
     for i: Int in 0..<arena.moving.size {
         let body: ArenaCollider! = arena.moving[i]
         body.previous = body.center.clone()

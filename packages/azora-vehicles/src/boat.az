@@ -98,6 +98,9 @@ pack Hull derives Clone {
     /** Water density, kg/m³ (fresh 1000, sea 1025). */
     @Range(min: 500.0, max: 1500.0, step: 1.0)
     var density: Double = 1025.0
+    /** Optional tank for testing a hull before adding water to the scene. */
+    var testWater: Bool = false
+    var waterHeight: Double = 0.0
 }
 
 /** How a boat is driven this moment: throttle -1 (astern) .. 1, rudder -1 (port) .. 1 (starboard), its engine running or not. */
@@ -230,7 +233,8 @@ func stepHull(world: World!, hull: Hull&, control: HullControl&, motion: HullMot
             if motion.capsized then bottom.y += hull.sides
             fin arm = hullTurn(bottom.subtract(centre), motion.yaw, motion.pitch, motion.roll)
             fin point = motion.position.add(hullTurn(centre, motion.yaw, motion.pitch, motion.roll)).add(arm)
-            fin water = waterLevelAt(world, point.x, point.z, time)
+            fin level = waterLevelAt(world, point.x, point.z, time)
+            fin water = if hull.testWater && level < -1.0e8 then hull.waterHeight else level
             // The water's own rise and fall (none known at the first step, nor across a jump of the water under it).
             fin known = motion.waterBefore[at] > -1.0e8
             fin rising = if known then boatClamp((water - motion.waterBefore[at]) / dt, -8.0, 8.0) else 0.0

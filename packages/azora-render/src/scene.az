@@ -103,7 +103,7 @@ func gatherLocalLights(world: World!, eye: Vec3&, into: Long): Int {
     var index = 0
     while index < storageLength<Light3d>(lights) {
         fin entity = storageEntityAt<Light3d>(lights, index)
-        if lights.values[index].kind != 0 && world.isAlive(entity) && visibleInWorld(world, entity) {
+        if lights.values[index].kind != .Directional && world.isAlive(entity) && visibleInWorld(world, entity) {
             fin m = worldMatrix(world, entity)
             fin dx = m.m03 - eye.x
             fin dy = m.m13 - eye.y
@@ -137,11 +137,11 @@ func gatherLocalLights(world: World!, eye: Vec3&, into: Long): Int {
         azPokeF32(into, at + 16, -m.m02)
         azPokeF32(into, at + 20, -m.m12)
         azPokeF32(into, at + 24, -m.m22)
-        azPokeF32(into, at + 28, if light.kind == 2 then cos(outer) else -2.0)
+        azPokeF32(into, at + 28, if light.kind == .Spot then cos(outer) else -2.0)
         azPokeF32(into, at + 32, light.color.r * light.intensity)
         azPokeF32(into, at + 36, light.color.g * light.intensity)
         azPokeF32(into, at + 40, light.color.b * light.intensity)
-        azPokeF32(into, at + 44, if light.kind == 2 then cos(outer * (1.0 - light.spotSoftness)) else -2.0)
+        azPokeF32(into, at + 44, if light.kind == .Spot then cos(outer * (1.0 - light.spotSoftness)) else -2.0)
         count++
     }
     azPokeF32(into, 512, count as Double)
@@ -149,11 +149,11 @@ func gatherLocalLights(world: World!, eye: Vec3&, into: Long): Int {
 }
 
 /** The mesh a [Mesh3d.shape] names. */
-func primitiveFor(meshes: PrimitiveMeshes&, shape: Int): Mesh& {
+func primitiveFor(meshes: PrimitiveMeshes&, shape: MeshShape): Mesh& {
     return when shape {
-        1 -> meshes.sphere
-        2 -> meshes.cylinder
-        3 -> meshes.plane
+        .Sphere -> meshes.sphere
+        .Cylinder -> meshes.cylinder
+        .Plane -> meshes.plane
         else -> meshes.cube
     }
 }
@@ -751,7 +751,7 @@ impl App {
             fin entity = storageEntityAt<Mesh3d>(store, row)
             fin color = sceneAlbedo(world, entity)
             fin pipeline = self.scenePipeline(world, entity)
-            fin turned = if store.values[row].shape == 2 then mat4Mul(model, mat4RotationZ(1.5707963267948966)) else copyMat4(model)
+            fin turned = if store.values[row].shape == .Cylinder then mat4Mul(model, mat4RotationZ(1.5707963267948966)) else copyMat4(model)
             if storageHas<MeshGeometry>(sources,entity) {
                 fin path = storageGet<MeshGeometry>(sources,entity).name
                 fin edit = storageIndexOf<InstanceGeometry>(edits,entity)
@@ -1024,7 +1024,7 @@ func photonSceneLight(world: World!, activeOnly: Bool = true): Entity {
     var index = 0
     while index < storageLength<Light3d>(lights) {
         fin entity = storageEntityAt<Light3d>(lights, index)
-        if lights.values[index].kind == 0 && world.isAlive(entity) && visibleInWorld(world, entity) {
+        if lights.values[index].kind == .Directional && world.isAlive(entity) && visibleInWorld(world, entity) {
             if !activeOnly || (storageHas<PhotonField>(ensureStorage(world), entity) &&
                 storageGet<PhotonField>(ensureStorage(world), entity).enabled) then return entity
         }
@@ -1166,7 +1166,7 @@ impl App {
             if !needStatic && (u + radius < lowU || u - radius >= lowU + span || v + radius < lowV || v - radius >= lowV + span) then continue
             fin row = self.gpu.sceneMeshes.rows[i]
             fin meshEntity = storageEntityAt<Mesh3d>(meshes, row)
-            fin caster = photonCaster(meshes.values[row].shape, model, self.photonAlbedo(world, meshEntity), basis)
+            fin caster = photonCaster(meshes.values[row].shape.value, model, self.photonAlbedo(world, meshEntity), basis)
             if self.gpu.casterSettled(meshEntity.id, photonCasterHash(17, caster)) {
                 key = photonCasterHash(key, caster)
                 casters.add(take caster)

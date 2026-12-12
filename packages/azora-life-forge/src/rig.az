@@ -1,0 +1,223 @@
+module engine.lifeforge.rig
+
+import std.math
+import std.string
+import engine.core
+import engine.ecs
+import engine.math
+import engine.physics.core
+import engine.scene
+import engine.render.skinning
+
+@SceneEnum
+enum RigInterpolation: Int { Smooth(0) Linear(1) Hold(2) }
+
+@Component
+@Inspectable(title: "Life Forge • Playback", category: "Animation", icon: "play")
+pack LifeRig derives Clone {
+    var playing: Bool = true
+    var looping: Bool = true
+    @Range(min: 1.0, max: 10000.0, step: 1.0)
+    var frames: Int = 90
+    @Range(min: 1.0, max: 240.0, step: 1.0)
+    var fps: Double = 30.0
+    @Range(min: 0.0, max: 999.0, step: 1.0)
+    var clip: Int = 0
+}
+
+@Component
+@Inspectable(title: "Life Forge • Joint", category: "Animation", icon: "bone")
+pack RigTrack derives Clone {
+    var interpolation: RigInterpolation = .Smooth
+    var enabled: Bool = true
+    /** Rows contain clip, frame, local position, Euler degrees and scale. */
+    @Hidden
+    var keys: String = ""
+}
+
+@Component
+@Inspectable(title: "Life Forge • Skin", category: "Animation", icon: "user")
+pack LifeSkin derives Clone {
+    var mesh: String = ""
+    var albedo: String = ""
+    var surface: String = ""
+    @Range(min: 0.0, max: 4999.0, step: 1.0)
+    var first: Int = 0
+    @Range(min: 1.0, max: 5000.0, step: 1.0)
+    var count: Int = 1
+    @Range(min: 1.0, max: 240.0, step: 1.0)
+    var rate: Double = 30.0
+    /** Clothing baked on the same skeleton can follow the parent's clip and clock. */
+    var followParent: Bool = false
+}
+
+pack RigKey derives Clone {
+    var clip: Int
+    var frame: Int
+    var pose: Transform
+}
+
+func keyVector(v: Vec3&): String = "${formatDecimal(v.x,6)},${formatDecimal(v.y,6)},${formatDecimal(v.z,6)}"
+
+func readKeys(text: String): Array<RigKey> {
+    var result: Array<RigKey> = []
+    if text == "" then return result
+    for line in split(text,";") {
+        fin parts = split(line,",")
+        if parts.size != 11 || stringLength(parts[0]) > 4 || stringLength(parts[1]) > 6 then continue
+        fin clip = strParseInt(parts[0]) catch -1
+        fin frame = strParseInt(parts[1]) catch -1
+        if clip < 0 || frame < 0 || frame > 10000 then continue
+        var values: Array<Double> = []
+        for i: Int in 2..<11 {
+            fin n = strParseReal(parts[i]) catch 1.0e12
+            if absValue(n) <= 1.0e7 then values.add(n)
+        }
+        if values.size == 9 then result.add(RigKey(clip,frame,
+            .(.(values[0],values[1],values[2]),.(values[3],values[4],values[5]),.(values[6],values[7],values[8]))))
+    }
+    return take result
+}
+
+func writeKey(track: RigTrack!, clip: Int, frame: Int, pose: Transform&, remove: Bool = false) {
+    var next = ""
+    var insert = !remove
+    fin row = "${clip},${frame},${keyVector(pose.translation)},${keyVector(pose.rotation)},${keyVector(pose.scale)};"
+    for key in readKeys(track.keys) {
+        if key.frame == frame && key.clip == clip then continue
+        if insert && (key.clip > clip || (key.clip == clip && key.frame > frame)) {
+            next += row
+            insert = false
+        }
+        fin t = key.pose.&
+        next += "${key.clip},${key.frame},${keyVector(t.translation)},${keyVector(t.rotation)},${keyVector(t.scale)};"
+    }
+    if insert then next += row
+    track.keys = next
+}
+
+func rigFrame(settings: LifeRig&, seconds: Double): Double {
+    fin span = realClampTo(settings.frames as Double,1.0,10000.0)
+    fin frame = realClampTo(settings.fps,1.0,240.0)*seconds
+    return if settings.looping then frame-(floor(frame/span) as Double)*span else realClampTo(frame,0.0,span)
+}
+
+func sampleKeys(keys: Array<RigKey>&, clip: Int, frame: Double, mode: RigInterpolation, rest: Transform&): Transform {
+    var left = -1
+    var right = -1
+    for i: Int in 0..<keys.size {
+        if keys[i].clip != clip then continue
+        fin at = keys[i].frame
+        if (at as Double) <= frame && (left < 0 || keys[left].frame < at) then left = i
+        if (at as Double) >= frame && (right < 0 || keys[right].frame > at) then right = i
+    }
+    if left < 0 && right < 0 then return rest.clone()
+    if left < 0 then return keys[right].pose.clone()
+    if right < 0 || left == right || mode == .Hold then return keys[left].pose.clone()
+    fin a = keys[left].pose.&
+    fin b = keys[right].pose.&
+    fin u = (frame-(keys[left].frame as Double))/((keys[right].frame-keys[left].frame) as Double)
+    fin t = if mode == .Smooth then u*u*(3.0-2.0*u) else u
+    return .(a.translation.add(b.translation.subtract(a.translation).scale(t)),
+        transformDegrees(quatSlerp(transformQuat(a.rotation),transformQuat(b.rotation),t)),
+        a.scale.add(b.scale.subtract(a.scale).scale(t)))
+}
+
+func rigOwner(world: World!, node: Entity): Entity {
+    var current = node
+    while world.isAlive(current) {
+        if storageHas<LifeRig>(ensureStorage(world),current) then return current
+        current = world.getParent(current)
+    }
+    return ::invalid
+}
+
+@Component
+pack RigCache {
+    var source: String
+    var keys: Array<RigKey>
+    var rest: Transform
+}
+
+pack RigPreview {
+    var node: Entity
+    var rest: Transform
+}
+
+/** Editor sampling only lasts for a draw. Saving never bakes the preview pose. */
+func poseRigs(world: World!, seconds: Double, preview: Bool = false, focus: Entity = .(-1,0), frame: Double = -1.0): Array<RigPreview> {
+    var saved: Array<RigPreview> = []
+    let tracks = ensureStorage<RigTrack>(world)
+    let poses = ensureStorage<Transform>(world)
+    let cache = ensureStorage<RigCache>(world)
+    for i: Int in 0..<storageLength<RigTrack>(tracks) {
+        if !tracks.values[i].enabled || tracks.values[i].keys == "" then continue
+        fin node = storageEntityAt<RigTrack>(tracks,i)
+        fin owner = rigOwner(world,node)
+        if !owner.isValid || (focus.isValid && focus != owner) then continue
+        fin rig = storageGet<LifeRig>(ensureStorage(world),owner)
+        if !preview && !rig.playing then continue
+        fin at = storageIndexOf<Transform>(poses,node)
+        if at < 0 then continue
+        var slot = storageIndexOf<RigCache>(cache,node)
+        if slot < 0 || cache.values[slot].source != tracks.values[i].keys {
+            fin source = tracks.values[i].keys
+            storageInsert<RigCache>(cache,node,.(source,readKeys(source),poses.values[at].clone()))
+            slot = storageIndexOf<RigCache>(cache,node)
+        }
+        if preview then saved.add(RigPreview(node,poses.values[at].clone()))
+        fin cursor = if frame >= 0.0 then frame else rigFrame(rig,seconds)
+        poses.values[at] = sampleKeys(cache.values[slot].keys,rig.clip,cursor,tracks.values[i].interpolation,
+            if preview then poses.values[at].clone() else cache.values[slot].rest.clone())
+    }
+    return take saved
+}
+
+func restoreRigPreview(world: World!, saved: Array<RigPreview>&) {
+    let poses = ensureStorage<Transform>(world)
+    for record in saved {
+        fin row = storageIndexOf<Transform>(poses,record.node)
+        if row >= 0 then poses.values[row] = record.rest.clone()
+    }
+}
+
+@System(phase: .Update)
+func animateLife(world: World!, time: Time&) {
+    poseRigs(world,time.elapsedSecs)
+}
+
+@Component
+pack BoundLifeSkin { var active: Bool = true }
+
+/** Body and garments share animation timing but retain separate meshes and materials. */
+@System(phase: .Update, editor: true, editorWhilePaused: true)
+func bindLifeSkins(world: World!, time: Time&, skins: @query [LifeSkin&]) {
+    let bound = ensureStorage<BoundLifeSkin>(world)
+    let actors = ensureStorage<SkinnedMesh>(world)
+    var row = storageLength<BoundLifeSkin>(bound)
+    while row > 0 {
+        row--
+        fin node = storageEntityAt<BoundLifeSkin>(bound,row)
+        if !storageHas<LifeSkin>(ensureStorage(world),node) {
+            storageRemove<SkinnedMesh>(actors,node)
+            storageRemove<BoundLifeSkin>(bound,node)
+        }
+    }
+    skins.unpack { node, skin ->
+        if !storageHas<BoundLifeSkin>(bound,node) then storageInsert<BoundLifeSkin>(bound,node,.())
+        fin parent = world.getParent(node)
+        var clock: Double = if time.editing then 0.0 else time.elapsedSecs
+        var clip = SkinClip(skin.first,skin.count,skin.rate)
+        if skin.followParent && storageHas<LifeSkin>(ensureStorage(world),parent) {
+            fin body = storageGet<LifeSkin>(ensureStorage(world),parent)
+            clip = .(body.first,body.count,body.rate)
+        }
+        fin owner = rigOwner(world,node)
+        if owner.isValid {
+            fin rig = storageGet<LifeRig>(ensureStorage(world),owner)
+            if !rig.playing then clock = 0.0
+            else if !rig.looping then clock = realMinOf(clock,realMaxOf(0.0,(clip.count-1) as Double)/realMaxOf(1.0,clip.rate))
+        }
+        storageInsert<SkinnedMesh>(actors,node,.(skin.mesh,skin.albedo,clip,clock,surface: skin.surface,followParentPose: skin.followParent))
+    }
+}

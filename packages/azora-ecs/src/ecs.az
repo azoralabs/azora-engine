@@ -136,6 +136,12 @@ impl World {
         fin parentId = self.parents[entity.id]
         if parentId >= 0 && parentId < self.entityCount then self.childCounts[parentId]--
         self.parents[entity.id] = -1
+        // Parent links store a slot. Detach orphans before this slot can be reused.
+        if self.childCounts[entity.id] > 0 {
+            for id: Int in 0..<self.entityCount {
+                if self.parents[id] == entity.id then self.parents[id] = -1
+            }
+        }
         self.childCounts[entity.id] = 0
         self.prefabs[entity.id] = false
         self.resourceMarks[entity.id] = false
@@ -167,6 +173,12 @@ impl World {
 
     func !.setParent(child: Entity, parent: Entity) {
         if !self.isAlive(child) || !self.isAlive(parent) then return
+        // A joint may never become its own ancestor.
+        var ancestor = parent.id
+        while ancestor >= 0 {
+            if ancestor == child.id then return
+            ancestor = self.parents[ancestor]
+        }
         fin oldParent = self.parents[child.id]
         if oldParent >= 0 && oldParent < self.entityCount then self.childCounts[oldParent]--
         self.parents[child.id] = parent.id

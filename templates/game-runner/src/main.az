@@ -28,6 +28,7 @@
 module game
 
 import engine
+import std.math
 
 bridge .C {
     func @foreignName("arc4random_uniform")(bound: Int): Int
@@ -68,7 +69,7 @@ func main() {
     cam.fovDeg = 65.0
 
     while app.frame() {
-        fin dt = app.deltaTime()
+        fin dt = if app.deltaTime() > 0.06 then 0.06 else app.deltaTime()
 
         if alive {
             // ── Controls ──
@@ -81,7 +82,7 @@ func main() {
             if app.keyPressed(.Space) && playerY <= 0.51 then velY = 8.5
 
             // ── Physics ──
-            playerX += (laneX(lane) - playerX) * 12.0 * dt
+            playerX += (laneX(lane) - playerX) * (1.0 - exp(-13.0 * dt))
             velY -= 24.0 * dt
             playerY += velY * dt
             if playerY < 0.5 {
@@ -95,6 +96,7 @@ func main() {
 
             // ── Obstacles: approach the player, recycle behind the camera ──
             for o: Int in 0..<obstacleCount {
+                fin oldZ = obsZ[o]
                 obsZ[o] += speed * dt
                 if obsZ[o] > 6.0 {
                     obsZ[o] = -70.0 - (arc4randomUniform(30) as Double)
@@ -103,8 +105,8 @@ func main() {
                 // Collision: same lane, close in z, and not jumped over.
                 fin dx = laneX(obsLane[o]) - playerX
                 fin dz = obsZ[o]
-                if dz > -0.9 && dz < 0.9 {
-                    if (dx > -1.0 && dx < 1.0) && playerY < 1.4 then alive = false
+                if dz > -1.0 && oldZ < 1.0 {
+                    if (dx > -1.2 && dx < 1.2) && playerY < 1.6 then alive = false
                 }
             }
         } else {
@@ -117,13 +119,15 @@ func main() {
                 playerX = 0.0
                 playerY = 0.5
                 velY = 0.0
+                speed = 10.0
                 distance = 0.0
                 alive = true
             }
         }
 
         // ── Camera follows the player's lane ──
-        cam.pos = Vec3(playerX * 0.5, 3.2, 7.5)
+        cam.pos.x += (playerX * 0.5 - cam.pos.x) * (1.0 - exp(-9.0 * dt))
+        cam.fovDeg = 65.0 + (speed - 10.0) * 0.36
         app.applyCamera(cam)
 
         // ── Draw ──

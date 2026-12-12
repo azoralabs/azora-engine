@@ -1,0 +1,227 @@
+module engine.render.skincontrols
+
+import engine.core
+import engine.ecs
+import engine.gpu
+import engine.io
+import engine.math
+import engine.objc
+import engine.scene
+
+/**
+ * One control in the skin's bind space. The regular scene Transform is its
+ * local pose. Indices [index, index + count) share the same control, which
+ * lets a hand carry its fingers until individual controls are needed.
+ */
+@Component
+@Inspectable(title: "Skin joint", category: "Animation", icon: "bone")
+pack SkinJoint derives Clone {
+    @Range(min: 0.0, max: 255.0, step: 1.0)
+    var index: Int = 0
+    @Range(min: 1.0, max: 256.0, step: 1.0)
+    var count: Int = 1
+    var pivot: Vec3 = .(0.0,0.0,0.0)
+    var enabled: Bool = true
+}
+
+pack JointEdit {
+    var control: Entity
+    var bone: Int
+    var pivot: Vec3
+    var pose: Transform
+}
+
+/** Collect only changed controls. Unedited instances share their original GPU palettes. */
+func skinEdits(world: World!, owner: Entity, joints: Int): Array<JointEdit> {
+    var result: Array<JointEdit> = []
+    let controls = ensureStorage<SkinJoint>(world)
+    let poses = ensureStorage<Transform>(world)
+    for i: Int in 0..<storageLength<SkinJoint>(controls) {
+        fin node = storageEntityAt<SkinJoint>(controls,i)
+        fin part = controls.values[i].&
+        if !part.enabled || part.index < 0 || part.index >= joints then continue
+        fin row = storageIndexOf<Transform>(poses,node)
+        if row < 0 then continue
+        fin parent = world.getParent(node)
+        var current = parent
+        while world.isAlive(current) && current != owner && storageHas<SkinJoint>(controls,current) {
+            current = world.getParent(current)
+        }
+        if current != owner then continue
+        var pose = poses.values[row].clone()
+        pose.translation = pose.translation.subtract(part.pivot)
+        if parent != owner then pose.translation = pose.translation.add(storageGet<SkinJoint>(controls,parent).pivot)
+        if pose.translation.lengthSquared < 1.0e-12 && pose.rotation.lengthSquared < 1.0e-12 &&
+            pose.scale.subtract(.(1.0,1.0,1.0)).lengthSquared < 1.0e-12 then continue
+        result.add(JointEdit(node,part.index,part.pivot.clone(),take pose))
+    }
+    return take result
+}
+
+/** Rotate around the animated pivot. Apply the child's correction first, then its ancestors. */
+func jointCorrection(palette: Long, edit: JointEdit&): Mat4 {
+    fin m = peekMat4(palette,(edit.bone as Long)*64)
+    fin p = edit.pivot.&
+    fin center = Vec3(m.m00*p.x+m.m01*p.y+m.m02*p.z+m.m03,
+        m.m10*p.x+m.m11*p.y+m.m12*p.z+m.m13,m.m20*p.x+m.m21*p.y+m.m22*p.z+m.m23)
+    return mat4Mul(trsMatrix(center.add(edit.pose.translation),edit.pose.rotation,edit.pose.scale),
+        mat4Translation(-center.x,-center.y,-center.z))
+}
+
+func posePalette(world: World!, owner: Entity, joints: Int, edits: Array<JointEdit>&, source: Long, output: Long) {
+    azCopy(output,source,(joints as Long)*64)
+    var corrections: Array<Mat4> = []
+    for edit in edits then corrections.add(jointCorrection(source,edit))
+    let controls = ensureStorage<SkinJoint>(world)
+    for i: Int in 0..<storageLength<SkinJoint>(controls) {
+        fin part = controls.values[i].&
+        if part.index < 0 || part.index >= joints || part.count <= 0 then continue
+        var current = storageEntityAt<SkinJoint>(controls,i)
+        var adjustment = mat4Identity()
+        var changed = false
+        while world.isAlive(current) && current != owner && storageHas<SkinJoint>(controls,current) {
+            for j: Int in 0..<edits.size {
+                if edits[j].control == current {
+                    adjustment = mat4Mul(corrections[j],adjustment)
+                    changed = true
+                    break
+                }
+            }
+            current = world.getParent(current)
+        }
+        if !changed || current != owner then continue
+        fin count = if part.count > joints-part.index then joints-part.index else part.count
+        for k: Int in 0..<count {
+            fin offset = ((part.index+k) as Long)*64
+            pokeMat4(output,offset,mat4Mul(adjustment,peekMat4(source,offset)))
+        }
+    }
+}
+
+/** Each draw owns its corrected matrices until Metal finishes consuming them.
+ * A skin shared by several characters is never modified in place. */
+func correctedPalettes(world: World!, owner: Entity, joints: Int, device: Long, original: Long, offsets: Array<Long>&): Long {
+    fin edits = skinEdits(world,owner,joints)
+    if edits.size == 0 then return 0
+    fin source = send0(original,sel("contents"))
+    if source == 0 then return 0
+    fin stride = (joints as Long)*64
+    fin buffer = send2(device,sel("newBufferWithLength:options:"),stride*(offsets.size as Long),0)
+    if buffer == 0 then return 0
+    fin target = send0(buffer,sel("contents"))
+    if target == 0 {
+        send0(buffer,sel("release"))
+        return 0
+    }
+    for i: Int in 0..<offsets.size {
+        posePalette(world,owner,joints,edits,source+offsets[i],target+(i as Long)*stride)
+    }
+    return buffer
+}
+
+/** An ellipsoidal region of a skinned model in its original bind space.
+ * Moving this control displaces vertices before the skeleton is applied.
+ * Changing the radius edits its influence without rewriting the mesh. */
+@Component
+@Inspectable(title: "Skin sculpt", category: "Animation", icon: "move-3d")
+pack SkinMorph derives Clone {
+    @Range(step: 0.001)
+    var center: Vec3 = .(0.0,0.0,0.0)
+    @Range(min: 0.0001, max: 100.0, step: 0.001)
+    var radius: Vec3 = .(0.03,0.03,0.03)
+    var enabled: Bool = true
+}
+
+func morphVector(target: Long, v: Vec3&) {
+    azPokeF32(target,0,v.x)
+    azPokeF32(target,4,v.y)
+    azPokeF32(target,8,v.z)
+    azPokeF32(target,12,0.0)
+}
+
+/** The draw scratch block has room for 64 active regions after its uniforms. */
+func packMorphs(world: World!, owner: Entity, target: Long): Int {
+    let controls = ensureStorage<SkinMorph>(world)
+    let poses = ensureStorage<Transform>(world)
+    var count = 0
+    for i: Int in 0..<storageLength<SkinMorph>(controls) {
+        fin region = controls.values[i].&
+        if !region.enabled || region.radius.x <= 0.0 || region.radius.y <= 0.0 || region.radius.z <= 0.0 then continue
+        fin node = storageEntityAt<SkinMorph>(controls,i)
+        var parent = world.getParent(node)
+        while world.isAlive(parent) && parent != owner then parent = world.getParent(parent)
+        if parent != owner || !storageHas<Transform>(poses,node) then continue
+        fin pose = storageGet<Transform>(poses,node)
+        if pose.translation.lengthSquared < 1.0e-14 then continue
+        fin at = target+(count as Long)*48
+        morphVector(at,region.center)
+        morphVector(at+16,.(1.0/region.radius.x,1.0/region.radius.y,1.0/region.radius.z))
+        morphVector(at+32,pose.translation)
+        count++
+        if count == 64 then break
+    }
+    return count
+}
+
+/** Face channels are local to one portrait. A child track can animate each
+ * channel without writing to the portrait's permanent expression settings. */
+@SceneEnum
+enum FaceChannel: Int {
+    BlinkLeft(0) BlinkRight(1) BrowLeft(2) BrowRight(3) Smile(4)
+    JawOpen(5) Pucker(6) LookX(7) LookY(8)
+}
+
+@Component
+@Inspectable(title: "Face • Channel", category: "Animation", icon: "bone")
+pack FaceTrack derives Clone {
+    var channel: FaceChannel = .Smile
+    var enabled: Bool = true
+}
+
+@Component
+@Inspectable(title: "Life Forge • Portrait", category: "Animation", icon: "user")
+pack Portrait derives Clone {
+    var complexion: Rgba = .(1.0,1.0,1.0,1.0)
+    var iris: Rgba = .(0.39,0.28,0.16,1.0)
+    var hair: Rgba = .(0.36,0.245,0.155,1.0)
+    @Range(min: 0.0, max: 1.65, step: 0.05)
+    var hairLength: Double = 1.0
+    @Range(min: 0.0, max: 2.0, step: 0.05)
+    var pores: Double = 1.0
+    @Range(min: 0.0, max: 1.0, step: 0.05)
+    var gloss: Double = 0.44
+    @Range(min: 0.0, max: 1.0, step: 0.05)
+    var makeup: Double = 0.28
+    @Range(min: 0.0, max: 1.0, step: 0.05)
+    var fill: Double = 0.48
+}
+
+func portraitColor(target: Long, color: Rgba, value: Double) {
+    azPokeF32(target,0,color.r)
+    azPokeF32(target,4,color.g)
+    azPokeF32(target,8,color.b)
+    azPokeF32(target,12,value)
+}
+
+/** The local Y curve represents one full expression per centimetre. */
+func portraitUniforms(world: World!, owner: Entity, target: Long) {
+    fin look = storageGetOrDefault<Portrait>(ensureStorage(world),owner,.())
+    portraitColor(target,look.iris,1.0)
+    portraitColor(target+16,look.complexion,look.pores)
+    portraitColor(target+32,look.hair,look.hairLength)
+    for slot: Int in 0..<9 then azPokeF32(target,48+(slot as Long)*4,0.0)
+    azPokeF32(target,84,look.gloss)
+    azPokeF32(target,88,look.makeup)
+    azPokeF32(target,92,look.fill)
+    let tracks = ensureStorage<FaceTrack>(world)
+    let poses = ensureStorage<Transform>(world)
+    for i: Int in 0..<storageLength<FaceTrack>(tracks) {
+        if !tracks.values[i].enabled then continue
+        fin node = storageEntityAt<FaceTrack>(tracks,i)
+        if world.getParent(node) != owner || !storageHas<Transform>(poses,node) then continue
+        fin slot = tracks.values[i].channel.value
+        fin weight = storageGet<Transform>(poses,node).translation.y*100.0
+        fin floor: Double = if slot >= 7 then -1.0 else 0.0
+        azPokeF32(target,48+(slot as Long)*4,if weight < floor then floor else if weight > 1.0 then 1.0 else weight)
+    }
+}

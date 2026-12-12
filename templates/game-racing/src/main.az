@@ -885,10 +885,16 @@ async func main() {
 
     while app.frame() {
         scope {
-            fin dt = app.deltaTime()
+            fin dt = clampReal(app.deltaTime(), 0.0, 0.08)
             world.progress(dt)
             fin input = gatherInput(app)
-            fin crashed = simulateCars(cars, props, routes, traffic, input, dt)
+            var crashed = false
+            var remaining = dt
+            while remaining > 0.0 {
+                fin step = clampReal(remaining, 0.0, 1.0 / 120.0)
+                if simulateCars(cars, props, routes, traffic, input, step) then crashed = true
+                remaining -= step
+            }
             fin player = cars.values[1].&
             updateEngine(audio, absReal(player.speed), input.throttle, maxSpeed)
             if crashed then playCrash(audio, clampReal(absReal(player.speed) / 12.0, 0.25, 1.0))

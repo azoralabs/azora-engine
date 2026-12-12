@@ -1,0 +1,322 @@
+module engine.vehicles.workshop
+
+import std.math
+import engine.core
+import engine.ecs
+import engine.math
+import engine.input
+import engine.platform
+import engine.physics.core
+import engine.physics.d3
+import engine.scene
+import engine.scene.transforms
+import engine.landscape.collision
+import engine.vehicles
+import engine.vehicles.bodywork
+import engine.render.geometry
+
+/** Editable assemblies use ordinary scene children. Only the root owns physics. */
+@Component
+@Inspectable(title: "Vehicle Pilot", serializedName: "VehiclePilot", category: "Vehicles", icon: "gamepad-2")
+pack VehiclePilot derives Clone {
+    var kind: VehicleKind = .Car
+    var keyboard: Bool = true
+    var chaseCamera: Bool = true
+    var groundY: Double = 0.0
+}
+
+@Component
+@Inspectable(title: "Wheel Mount", serializedName: "WheelMount", category: "Vehicles", icon: "circle")
+pack WheelMount derives Clone {
+    var index: Int = 0
+}
+
+@Component
+@Inspectable(title: "Rotor", serializedName: "Rotor", category: "Vehicles", icon: "plane")
+pack Rotor derives Clone {
+    @Range(min: 1.0, max: 50000.0, step: 10.0)
+    var mass: Double = 980.0
+    @Range(min: 1.0, max: 1000000.0, step: 100.0)
+    var thrust: Double = 15700.0
+    var response: Double = 2.5
+    var drag: Double = 0.42
+    var clearance: Double = 1.05
+}
+
+@Component
+pack PilotMotion {
+    var ground: Array<CollisionSurface> = []
+    var velocity: Vec3 = .(0.0,0.0,0.0)
+    var rotor: Double = 0.0
+    var throttle: Double = 0.0
+    var active: Bool = false
+}
+
+@Component
+pack PilotInput derives Clone {
+    var forward: Double = 0.0
+    var turn: Double = 0.0
+    var lift: Double = 0.0
+    var bank: Double = 0.0
+    var brake: Bool = false
+}
+
+func vehicleTitle(kind: VehicleKind): String = sceneCaseName("${kind}")
+
+func roadVehicle(kind: VehicleKind): Bool = kind == .Car || kind == .Bicycle || kind == .Motorcycle
+
+func coachwork(world: World!, root: Entity, label: String, at: Vec3, size: Vec3, tint: Rgba,
+        shape: MeshShape = .Cube, rotation: Vec3 = .(0.0,0.0,0.0)): Entity {
+    fin part = vehiclePart(world,root,take at,take size,take tint,shape,take rotation)
+    storageInsert<Name>(ensureStorage(world),part,.(label))
+    return part
+}
+
+func prepareCoachwork(world: World!, kind: VehicleKind) {
+    if !roadVehicle(kind) then return
+    wheelGeometry(world)
+    if kind == .Car then gtGeometry(world)
+    if kind == .Motorcycle then bikeGeometry(world)
+}
+
+@System(phase: .Update, editor: true, editorWhilePaused: true)
+func loadCoachwork(world: World!, pilots: @query [VehiclePilot&]) {
+    pilots.unpack { _, pilot -> prepareCoachwork(world,pilot.kind) }
+}
+
+func panelMesh(world: World!, root: Entity, title: String, mesh: String, size: Vec3&, tint: Rgba) {
+    fin panel = coachwork(world,root,title,.(0.0,0.0,0.0),size.clone(),take tint)
+    storageInsert<MeshGeometry>(ensureStorage(world),panel,.(mesh))
+}
+
+/** Creates an editable, playable assembly. Origin is the ground or water line. */
+func buildVehicle(world: World!, at: Vec3&, kind: VehicleKind, setup: VehicleSetup = .()): Entity {
+    fin root = world.spawn()
+    storageInsert<Name>(ensureStorage(world),root,.(vehicleTitle(kind)))
+    storageInsert<VehiclePilot>(ensureStorage(world),root,.(kind,groundY: at.y))
+    var origin = at.clone()
+    fin paint: Rgba = .(0.08,0.38,0.85,1.0)
+    fin glass: Rgba = .(0.045,0.12,0.18,1.0)
+    fin ivory: Rgba = .(0.86,0.89,0.91,1.0)
+    fin rubber: Rgba = .(0.035,0.04,0.05,1.0)
+    if roadVehicle(kind) {
+        var tune = setup.clone()
+        tune.motorcycle = kind != .Car
+        tune.flatGround = true
+        tune.floorHeight = at.y
+        tune.pedalDrive = kind == .Bicycle
+        prepareCoachwork(world,kind)
+        storageInsert<VehicleSetup>(ensureStorage(world),root,take tune)
+        storageInsert<VehicleHandling>(ensureStorage(world),root,.(pedalTime: 0.32,steeringReduction: 0.32,rollLimit: 0.78))
+        fin cfg = configuredVehicle(world,root,if kind == .Car then .Car else .Motorcycle)
+        origin.y += rideHeight(cfg)+cfg.centerOfMassDrop
+        fin base = cfg.rearAxle-cfg.frontAxle
+        if kind == .Car || kind == .Motorcycle {
+            fin car = kind == .Car
+            fin size: Vec3 = .(if car then cfg.halfTrack/0.82 else 1.0,1.0,base/(if car then 2.6 else 1.42))
+            panelMesh(world,root,"Body",if car then gtPaint else bikePaint,size,paint)
+            panelMesh(world,root,"Glass",if car then gtGlass else bikeGlass,size,glass)
+            panelMesh(world,root,"Carbon",if car then gtCarbon else bikeCarbon,size,rubber)
+            panelMesh(world,root,"Trim",if car then gtStripe else bikeStripe,size,ivory)
+            panelMesh(world,root,"Running lights",if car then gtFrontLED else bikeFrontLED,size,ivory)
+            panelMesh(world,root,"Tail lights",if car then gtRearLED else bikeRearLED,size,.(0.95,0.04,0.02,1.0))
+        } else {
+            coachwork(world,root,"Frame",.(0.0,0.0,0.0),.(0.08,0.12,base),paint)
+            coachwork(world,root,"Fork",.(0.0,0.12,cfg.frontAxle),.(0.07,0.88,0.07),ivory)
+            coachwork(world,root,"Bars",.(0.0,0.56,cfg.frontAxle),.(0.62,0.05,0.06),rubber)
+            coachwork(world,root,"Seat post",.(0.0,0.04,0.28),.(0.06,0.58,0.06),ivory)
+            coachwork(world,root,"Saddle",.(0.0,0.33,0.28),.(0.24,0.09,0.4),rubber)
+            coachwork(world,root,"Down tube",.(0.0,0.15,-0.22),.(0.055,0.055,base*0.68),paint,.Cube,.(20.0,0.0,0.0))
+        }
+        for i: Int in 0..<cfg.wheelCount {
+            fin diameter = cfg.wheelRadius*2.0
+            fin width = cfg.tireWidth
+            fin wheel = coachwork(world,root,"Wheel ${i+1}",.(wheelX(cfg,i),cfg.wheelRadius-rideHeight(cfg)-cfg.centerOfMassDrop,wheelZ(cfg,i)),
+                .(diameter,width,diameter),rubber,.Cube,.(0.0,0.0,90.0))
+            storageInsert<MeshGeometry>(ensureStorage(world),wheel,.(wheelRubber))
+            storageInsert<WheelMount>(ensureStorage(world),wheel,.(i))
+            panelMesh(world,wheel,"Alloy",wheelAlloy,.(1.0,1.0,1.0),ivory)
+            panelMesh(world,wheel,"Hub",wheelHubs,.(1.0,1.0,1.0),rubber)
+        }
+    } else if kind == .Boat {
+        storageInsert<Hull>(ensureStorage(world),root,.(testWater: true,waterHeight: at.y))
+        origin.y += 0.36
+        coachwork(world,root,"Hull",.(0.0,-0.08,0.0),.(2.0,0.95,5.4),paint,.Sphere)
+        coachwork(world,root,"Deck",.(0.0,0.23,0.3),.(1.80,0.16,4.2),ivory)
+        coachwork(world,root,"Cabin",.(0.0,0.58,0.2),.(1.42,0.63,1.65),glass)
+        coachwork(world,root,"Canopy",.(0.0,0.91,0.2),.(1.56,0.08,1.85),ivory)
+    } else if kind == .Helicopter {
+        storageInsert<Rotor>(ensureStorage(world),root,.())
+        origin.y += 1.05
+        coachwork(world,root,"Fuselage",.(0.0,0.0,0.0),.(1.65,1.5,3.8),paint,.Sphere)
+        coachwork(world,root,"Cockpit",.(0.0,0.1,-0.93),.(1.53,1.25,2.2),glass,.Sphere)
+        coachwork(world,root,"Tail boom",.(0.0,0.1,2.6),.(0.28,0.35,3.8),ivory)
+        coachwork(world,root,"Mast",.(0.0,0.83,0.0),.(0.13,0.54,0.13),rubber)
+        coachwork(world,root,"Main rotor",.(0.0,1.1,0.0),.(9.0,0.065,0.19),rubber)
+        coachwork(world,root,"Tail rotor",.(0.19,0.13,4.3),.(0.05,1.45,0.12),rubber)
+        for side: Int in 0..<2 {
+            fin x: Double = if side == 0 then -0.55 else 0.55
+            coachwork(world,root,"Skid",.(x,-1.0,0.0),.(0.1,0.1,2.9),rubber)
+            coachwork(world,root,"Strut",.(x,-0.65,0.0),.(0.085,0.72,0.18),ivory)
+        }
+    } else {
+        storageInsert<Aircraft>(ensureStorage(world),root,.())
+        origin.y += 1.06
+        coachwork(world,root,"Airframe",.(0.0,0.0,0.0),.(1.5,1.38,8.85),ivory,.Sphere)
+        coachwork(world,root,"Wings",.(0.0,0.05,-0.57),.(13.0,0.18,1.55),paint)
+        coachwork(world,root,"Canopy",.(0.0,0.47,-1.2),.(1.32,0.92,2.5),glass,.Sphere)
+        coachwork(world,root,"Fin",.(0.0,0.86,3.72),.(0.14,1.7,1.36),paint)
+        coachwork(world,root,"Stabilizer",.(0.0,0.33,3.72),.(4.1,0.11,0.94),paint)
+        for i: Int in 0..<3 {
+            fin x: Double = if i == 0 then 0.0 else if i == 1 then -1.4 else 1.4
+            fin z: Double = if i == 0 then -2.7 else -0.55
+            coachwork(world,root,"Gear",.(x,-0.46,z),.(0.08,0.93,0.08),glass)
+            coachwork(world,root,"Tyre",.(x,-0.86,z),.(0.38,0.13,0.38),rubber,.Cylinder,.(0.0,0.0,90.0))
+        }
+    }
+    storageInsert<Transform>(ensureStorage(world),root,.(translation: take origin))
+    return root
+}
+
+func startPilot(world: World!, root: Entity, pilot: VehiclePilot&) {
+    if !storageHas<Transform>(ensureStorage(world),root) then return
+    var state: PilotMotion = .()
+    if roadVehicle(pilot.kind) || pilot.kind == .Plane {
+        state.ground = loadLandscapeColliders(world,".")
+        prepareSolidCollision(world,".",worldPosition(world,root))
+    }
+    if roadVehicle(pilot.kind) {
+        fin pose = storageGet<Transform>(ensureStorage(world),root).clone()
+        fin cfg = configuredVehicle(world,root,if pilot.kind == .Car then .Car else .Motorcycle)
+        fin yaw = pose.rotation.y*degreesToRadians
+        var car = Vehicle(motorcycle: pilot.kind != .Car,yaw: yaw,wheels: freshWheels(cfg))
+        storeQuat(car,headingQuat(yaw))
+        rememberPose(car,pose.translation,headingQuat(yaw),true)
+        storageInsert<Vehicle>(ensureStorage(world),root,take car)
+        storageInsert<Transform3D>(ensureStorage(world),root,transform3d(pose.translation.subtract(.(0.0,cfg.centerOfMassDrop,0.0))))
+        storageInsert<Velocity3D>(ensureStorage(world),root,velocity3d(.(0.0,0.0,0.0)))
+    }
+    storageInsert<PilotMotion>(ensureStorage(world),root,take state)
+}
+
+func pilotAxis(pos: Bool, neg: Bool): Double = (if pos then 1.0 else 0.0)-(if neg then 1.0 else 0.0)
+
+/** Transfer keyboard focus without changing AI or scripted input. */
+func focusPilot(world: World!, cycle: Bool): Entity {
+    let motion = ensureStorage<PilotMotion>(world)
+    let pilots = ensureStorage<VehiclePilot>(world)
+    var first = -1
+    var focus = -1
+    var next = -1
+    for i: Int in 0..<storageLength<PilotMotion>(motion) {
+        fin node = storageEntityAt<PilotMotion>(motion,i)
+        fin row = storageIndexOf<VehiclePilot>(pilots,node)
+        if row >= 0 && pilots.values[row].keyboard {
+            if first < 0 then first = i
+            if focus >= 0 && next < 0 then next = i
+            if motion.values[i].active then focus = i
+            storageInsert<PilotInput>(ensureStorage(world),node,.())
+        }
+        motion.values[i].active = false
+    }
+    if first < 0 then return ::invalid
+    if focus < 0 then focus = first
+    else if cycle then focus = if next < 0 then first else next
+    motion.values[focus].active = true
+    return storageEntityAt<PilotMotion>(motion,focus)
+}
+
+@System(phase: .PreUpdate)
+func pilotControls(world: World!, window: App!, pilots: @query [VehiclePilot&]) {
+    pilots.unpack { root, pilot ->
+        if !storageHas<PilotMotion>(ensureStorage(world),root) then startPilot(world,root,pilot)
+    }
+    fin active = focusPilot(world,window.keyJustPressed(.Tab))
+    if active.isValid {
+        fin control = PilotInput(pilotAxis(window.keyDown(.W),window.keyDown(.S)),pilotAxis(window.keyDown(.D),window.keyDown(.A)),
+            pilotAxis(window.keyDown(.E),window.keyDown(.Q)),pilotAxis(window.keyDown(.Right),window.keyDown(.Left)),window.keyDown(.Space))
+        storageInsert<PilotInput>(ensureStorage(world),active,control)
+    }
+}
+
+/** Collective adjusts thrust around hover. Cyclic tilts the lift axis. */
+func flyRotor(rotor: Rotor&, control: PilotInput&, motion: PilotMotion!, pose: Transform!, floor: Double, dt: Double) {
+    if dt <= 0.0 then return
+    fin response = 1.0-exp(-vehicleClamp(rotor.response,0.1,10.0)*dt)
+    fin force = realMaxOf(0.0,rotor.thrust)/realMaxOf(1.0,rotor.mass)
+    fin demand = if control.brake then 0.0 else vehicleClamp((9.81+control.lift*5.5)/realMaxOf(0.001,force),0.0,1.0)
+    motion.rotor += (demand-motion.rotor)*response
+    pose.rotation.x += (-control.forward*24.0-pose.rotation.x)*response
+    pose.rotation.z += (-control.bank*24.0-pose.rotation.z)*response
+    pose.rotation.y -= control.turn*dt*80.0
+    fin lift = quatHeading(pose.rotation.y*degreesToRadians,pose.rotation.x*degreesToRadians,
+        pose.rotation.z*degreesToRadians).rotate(.(0.0,force*motion.rotor,0.0))
+    motion.velocity = motion.velocity.add(lift.subtract(.(0.0,9.81,0.0)).scale(dt)).scale(exp(-realMaxOf(0.0,rotor.drag)*dt))
+    pose.translation = pose.translation.add(motion.velocity.scale(dt))
+    if pose.translation.y < floor+rotor.clearance {
+        pose.translation.y = floor+rotor.clearance
+        motion.velocity.y = realMaxOf(0.0,motion.velocity.y)
+        motion.velocity = motion.velocity.scale(exp(-6.0*dt))
+    }
+}
+
+@System(phase: .FixedUpdate)
+func stepPilots(world: World!, time: Time&, pilots: @query [VehiclePilot&, PilotMotion!, PilotInput&]) {
+    fin dt = time.fixedDeltaSecs
+    pilots.unpack { root, pilot, motion, input ->
+        if roadVehicle(pilot.kind) {
+            if storageHas<Vehicle>(ensureStorage(world),root) then simulateVehicle(world,root,motion.ground,
+                .(input.forward,input.turn,input.brake),gravity3d(sceneGravity(world)),dt)
+        } else if pilot.kind == .Boat {
+            storageInsert<HullControl>(ensureStorage(world),root,.(input.forward,input.turn,true))
+        } else if pilot.kind == .Helicopter {
+            fin rotor = storageGetOrDefault<Rotor>(ensureStorage(world),root,.())
+            var pose = storageGetOrDefault<Transform>(ensureStorage(world),root,.())
+            flyRotor(rotor,input,motion,pose,pilot.groundY,dt)
+            storageInsert<Transform>(ensureStorage(world),root,take pose)
+        } else {
+            motion.throttle = vehicleClamp(motion.throttle+input.forward*dt*0.55,0.0,1.0)
+            storageInsert<AircraftControl>(ensureStorage(world),root,.(motion.throttle,input.lift,input.bank,input.turn,
+                if input.brake then 1.0 else 0.0,true))
+            simulateAircraft(world,root,motion.ground,pilot.groundY,sceneGravity(world),dt)
+        }
+    }
+}
+
+@System(phase: .Update)
+func presentPilots(world: World!, time: Time&, pilots: @query [VehiclePilot&, PilotMotion&]) {
+    fin blend = if world.fixedTimestep > 0.0 then world.fixedAccumulator/world.fixedTimestep else 1.0
+    pilots.unpack { root, pilot, motion ->
+        if pilot.kind == .Plane then presentAircraft(world,root,blend)
+        if roadVehicle(pilot.kind) && storageHas<Vehicle>(ensureStorage(world),root) {
+            presentVehicle(world,root,blend)
+            fin cfg = configuredVehicle(world,root,if pilot.kind == .Car then .Car else .Motorcycle)
+            fin car = storageGet<Vehicle>(ensureStorage(world),root)
+            let mounts = ensureStorage<WheelMount>(world)
+            for row: Int in 0..<storageLength<WheelMount>(mounts) {
+                fin wheel = storageEntityAt<WheelMount>(mounts,row)
+                fin i = mounts.values[row].index
+                if world.getParent(wheel) != root || i < 0 || i >= car.wheels.size then continue
+                var pose = storageGetOrDefault<Transform>(ensureStorage(world),wheel,.())
+                pose.translation = .(wheelX(cfg,i),cfg.mountHeight-cfg.centerOfMassDrop-car.wheels[i].length,wheelZ(cfg,i))
+                fin steering = quatAxisAngle(.(0.0,1.0,0.0),-car.wheels[i].steer)
+                fin axle = quatAxisAngle(.(0.0,0.0,1.0),PI*0.5)
+                pose.rotation = transformDegrees(steering.times(axle).times(quatAxisAngle(.(0.0,1.0,0.0),car.wheels[i].spin)))
+                storageInsert<Transform>(ensureStorage(world),wheel,take pose)
+            }
+        }
+        if pilot.kind == .Helicopter {
+            let names = ensureStorage<Name>(world)
+            for row: Int in 0..<storageLength<Name>(names) {
+                fin part = storageEntityAt<Name>(names,row)
+                if world.getParent(part) != root then continue
+                fin name = names.values[row].value
+                if name != "Main rotor" && name != "Tail rotor" then continue
+                var pose = storageGetOrDefault<Transform>(ensureStorage(world),part,.())
+                if name == "Main rotor" then pose.rotation.y += motion.rotor*time.deltaSecs*2100.0
+                else pose.rotation.x += motion.rotor*time.deltaSecs*4100.0
+                storageInsert<Transform>(ensureStorage(world),part,take pose)
+            }
+        }
+    }
+}

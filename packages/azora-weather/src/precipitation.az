@@ -100,40 +100,40 @@ func aetherPrecipitation(device: Long, queue: Long): AetherPrecipitation {
 }
 
 /** Drops that are never drawn and only land: over a box [reach] metres out, their hits are the splashes. */
-func impactEmitter(reach: Double, intensity: Double): ParticleEmitter = ParticleEmitter(simulation: 1, spawn: 3,
+func impactEmitter(reach: Double, intensity: Double): ParticleEmitter = ParticleEmitter(simulation: .GPU, spawn: .CameraBox,
     extent: .(reach, impactHeight(reach), reach), lifeMin: 1.0, lifeMax: 1.0, spread: 0.0, drag: 14.0
-    terminalSpeed: 5.0 + 4.0 * intensity, wind: 1.0, collision: 1, thickness: 0.6)
+    terminalSpeed: 5.0 + 4.0 * intensity, wind: 1.0, collision: .Kill, thickness: 0.6)
 
 /**
  * Drops in a camera box [half] metres across each way and [tall] up and down:
  * settling to their terminal fall (5-9 m/s by intensity), carried by the wind,
  * drawn as streaks. The near box is low, so more of its drops reach the ground.
  */
-func dropEmitter(half: Double, tall: Double, intensity: Double, collide: Bool): ParticleEmitter = ParticleEmitter(simulation: 1, spawn: 3,
+func dropEmitter(half: Double, tall: Double, intensity: Double, collide: Bool): ParticleEmitter = ParticleEmitter(simulation: .GPU, spawn: .CameraBox,
     extent: .(half, tall, half), lifeMin: 1.0, lifeMax: 1.0, spread: 0.0, drag: 14.0, terminalSpeed: 5.0 + 4.0 * intensity
     wind: 1.0, sizeStart: 0.0016, sizeEnd: 0.0016, colorStart: .(1.0, 1.0, 1.0, 0.62), colorEnd: .(1.0, 1.0, 1.0, 0.62)
-    shape: 1, streak: 1.0 / 60.0, lit: 1.0, softness: 0.35, nearFade: 0.6, collision: if collide then 1 else 0, thickness: 0.6)
+    shape: .Streak, streak: 1.0 / 60.0, lit: 1.0, softness: 0.35, nearFade: 0.6, collision: if collide then .Kill else .None, thickness: 0.6)
 
 /** Flakes: slow, wandering, round. */
-func flakeEmitter(half: Double, collide: Bool): ParticleEmitter = ParticleEmitter(simulation: 1, spawn: 3,
+func flakeEmitter(half: Double, collide: Bool): ParticleEmitter = ParticleEmitter(simulation: .GPU, spawn: .CameraBox,
     extent: .(half, half, half), lifeMin: 1.0, lifeMax: 1.0, spread: 0.0, drag: 3.0, terminalSpeed: 1.1, wind: 0.9
     turbulence: 0.6, sizeStart: 0.011, sizeEnd: 0.011, colorStart: .(1.0, 1.0, 1.0, 0.85), colorEnd: .(1.0, 1.0, 1.0, 0.85)
-    shape: 0, streak: 1.0 / 120.0, lit: 1.0, softness: 0.3, nearFade: 0.5, collision: if collide then 1 else 0, thickness: 0.6)
+    shape: .Billboard, streak: 1.0 / 120.0, lit: 1.0, softness: 0.3, nearFade: 0.5, collision: if collide then .Kill else .None, thickness: 0.6)
 
 /** Rings widening on wet ground where a drop lands; brighter the wetter the ground and the stronger the [splashes]. */
-func ringEmitter(wetness: Double, splashes: Double): ParticleEmitter = ParticleEmitter(simulation: 1, lifeMin: 0.3, lifeMax: 0.45,
+func ringEmitter(wetness: Double, splashes: Double): ParticleEmitter = ParticleEmitter(simulation: .GPU, lifeMin: 0.3, lifeMax: 0.45,
     gravity: 0.0, drag: 0.0, wind: 0.0, sizeStart: 0.015, sizeEnd: 0.085
     colorStart: .(1.0, 1.0, 1.0, (0.25 + 0.25 * wetness) * (0.6 + 0.4 * splashes)), colorEnd: .(1.0, 1.0, 1.0, 0.0)
     lit: 1.0, softness: 0.05, nearFade: 0.3)
 
 /** The droplets of a drop's crown: thrown up and out as hard as [splashes] says, falling back. */
-func dropletEmitter(splashes: Double): ParticleEmitter = ParticleEmitter(simulation: 1, lifeMin: 0.16, lifeMax: 0.28, spread: 0.25 + 0.6 * splashes,
+func dropletEmitter(splashes: Double): ParticleEmitter = ParticleEmitter(simulation: .GPU, lifeMin: 0.16, lifeMax: 0.28, spread: 0.25 + 0.6 * splashes,
     gravity: 9.81, drag: 0.4, wind: 0.0, sizeStart: 0.003 + 0.003 * splashes, sizeEnd: 0.002 + 0.002 * splashes
     colorStart: .(1.0, 1.0, 1.0, 0.25 + 0.5 * splashes), colorEnd: .(1.0, 1.0, 1.0, 0.05)
-    shape: 1, streak: 1.0 / 60.0, lit: 1.0, softness: 0.05, nearFade: 0.3)
+    shape: .Streak, streak: 1.0 / 60.0, lit: 1.0, softness: 0.05, nearFade: 0.3)
 
 /** A burst of snow where a flake lands. */
-func puffEmitter(): ParticleEmitter = ParticleEmitter(simulation: 1, lifeMin: 0.4, lifeMax: 0.6, gravity: 0.0, drag: 2.0, wind: 0.3,
+func puffEmitter(): ParticleEmitter = ParticleEmitter(simulation: .GPU, lifeMin: 0.4, lifeMax: 0.6, gravity: 0.0, drag: 2.0, wind: 0.3,
     sizeStart: 0.025, sizeEnd: 0.08, colorStart: .(1.0, 1.0, 1.0, 0.5), colorEnd: .(1.0, 1.0, 1.0, 0.0), lit: 1.0, softness: 0.1)
 
 /**
@@ -141,10 +141,10 @@ func puffEmitter(): ParticleEmitter = ParticleEmitter(simulation: 1, lifeMin: 0.
  * swirling, hardly falling, [size] metres across and of the dust's [color].
  * The far box's motes are larger, so the haze has a grain to it.
  */
-func moteEmitter(half: Double, size: Double, color: Rgba&): ParticleEmitter = ParticleEmitter(simulation: 1, spawn: 3,
+func moteEmitter(half: Double, size: Double, color: Rgba&): ParticleEmitter = ParticleEmitter(simulation: .GPU, spawn: .CameraBox,
     extent: .(half, half * 0.5, half), lifeMin: 1.0, lifeMax: 1.0, spread: 0.0, gravity: 0.15, drag: 2.5, terminalSpeed: 0.25
     wind: 1.1, turbulence: 1.6, sizeStart: size, sizeEnd: size, colorStart: .(color.r, color.g, color.b, 0.55)
-    colorEnd: .(color.r, color.g, color.b, 0.55), shape: 0, lit: 1.0, softness: 0.3, nearFade: 0.4)
+    colorEnd: .(color.r, color.g, color.b, 0.55), shape: .Billboard, lit: 1.0, softness: 0.3, nearFade: 0.4)
 
 /**
  * How particles see this frame: the camera and its targets, last frame's

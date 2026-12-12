@@ -1,0 +1,60 @@
+module engine.lifeforge.tailoring
+
+import std.math
+import engine.core
+import engine.ecs
+import engine.math
+import engine.scene
+import engine.render.geometry
+
+// Each cross section gives width, height and depth relative to the garment.
+// The tangents along the seam and the outline give a smooth outward normal.
+func seamPoint(section: Vec3&, theta: Double): Vec3 =
+    .(section.x*sin(theta),section.y,section.z*cos(theta))
+
+func seamVertex(mesh: Array<Double>!, profile: Array<Vec3>&, row: Int, theta: Double) {
+    fin section = profile[row].&
+    fin point = seamPoint(section,theta)
+    fin before = seamPoint(profile[if row > 0 then row-1 else row],theta)
+    fin after = seamPoint(profile[if row+1 < profile.size then row+1 else row],theta)
+    fin around: Vec3 = .(section.x*cos(theta),0.0,-section.z*sin(theta))
+    fin normal = around.cross(after.subtract(before)).normalized catch Vec3(0.0,1.0,0.0)
+    mesh.add(point.x)
+    mesh.add(point.y)
+    mesh.add(point.z)
+    mesh.add(normal.x)
+    mesh.add(normal.y)
+    mesh.add(normal.z)
+}
+
+func stitch(world: World!, name: String, profile: Array<Vec3>&) {
+    var mesh: Array<Double> = []
+    fin step = PI/20.0
+    for ring: Int in 1..<profile.size {
+        for sector: Int in 0..<40 {
+            fin u = (sector as Double)*step
+            seamVertex(mesh,profile,ring-1,u)
+            seamVertex(mesh,profile,ring-1,u+step)
+            seamVertex(mesh,profile,ring,u+step)
+            seamVertex(mesh,profile,ring-1,u)
+            seamVertex(mesh,profile,ring,u+step)
+            seamVertex(mesh,profile,ring,u)
+        }
+    }
+    registerGeometry(world,name,take mesh)
+}
+
+func tailorPatterns(world: World!) {
+    if geometryIndex(world,"life.shirt") >= 0 then return
+    stitch(world,"life.shirt",[Vec3(0.001,-0.5,0.001),Vec3(0.42,-0.5,0.40),Vec3(0.46,-0.46,0.42),
+        Vec3(0.42,-0.23,0.36),Vec3(0.405,-0.16,0.35),Vec3(0.47,0.11,0.46),Vec3(0.50,0.23,0.44),
+        Vec3(0.54,0.32,0.38),Vec3(0.52,0.38,0.34),Vec3(0.35,0.43,0.29),Vec3(0.16,0.50,0.23),Vec3(0.001,0.5,0.001)])
+    stitch(world,"life.coat",[Vec3(0.001,-0.5,0.001),Vec3(0.51,-0.5,0.51),Vec3(0.51,-0.47,0.51),
+        Vec3(0.44,-0.1,0.44),Vec3(0.398,0.05,0.38),Vec3(0.49,0.31,0.44),Vec3(0.53,0.40,0.36),
+        Vec3(0.40,0.45,0.34),Vec3(0.15,0.5,0.24),Vec3(0.001,0.5,0.001)])
+    stitch(world,"life.sleeve",[Vec3(0.001,-0.5,0.001),Vec3(0.36,-0.5,0.36),Vec3(0.39,-0.45,0.39),
+        Vec3(0.41,-0.16,0.40),Vec3(0.48,0.12,0.49),Vec3(0.49,0.29,0.49),
+        Vec3(0.45,0.40,0.45),Vec3(0.33,0.47,0.33),Vec3(0.001,0.5,0.001)])
+    stitch(world,"life.jeans",[Vec3(0.001,-0.5,0.001),Vec3(0.38,-0.5,0.38),Vec3(0.4,-0.44,0.41),
+        Vec3(0.44,-0.09,0.5),Vec3(0.51,0.24,0.54),Vec3(0.48,0.41,0.5),Vec3(0.33,0.47,0.33),Vec3(0.001,0.5,0.001)])
+}

@@ -28,6 +28,7 @@
 module game
 
 import engine
+import std.math
 
 enum GameRoute {
     Menu
@@ -409,12 +410,17 @@ async func main() {
     while app.frame() {
         scope {
             fin dt = clampReal(app.deltaTime(), 0.0, 0.05)
-            session.elapsed += dt
-            world.progress(dt)
+            if route != .Paused {
+                session.elapsed += dt
+                world.progress(dt)
+            }
             let player = players.values[storageIndexOf(players, playerEntity)].!
             let transform = transforms.values[storageIndexOf(transforms, playerEntity)].!
             if route != .Menu {
-                session.cameraX = approach(session.cameraX, transform.translation.x + 3.2, 8.0 * dt)
+                if route == .Playing {
+                    fin lead = clampReal(player.velocity.x * 0.18, -1.2, 1.2)
+                    session.cameraX += (transform.translation.x + 3.2 + lead - session.cameraX) * (1.0 - exp(-6.0 * dt))
+                }
                 camera.pos = .(session.cameraX, 3.6, 12.0)
                 app.applyCamera(camera)
             }

@@ -26,6 +26,8 @@ import engine.ui.systems
 exposed import engine.weather
 exposed import engine.water
 exposed import engine.vehicles
+exposed import engine.vehicles.workshop
+exposed import engine.lifeforge
 exposed import engine.atmosphere
 exposed import engine.audio.output
 exposed import engine.particles
@@ -62,7 +64,7 @@ func frameSceneCamera(world: World!, view: EditorCamera!, distance: Double = 10.
         fin eye: Vec3 = .(pose.m03, pose.m13, pose.m23)
         fin forward = v3unit(.(-pose.m02, -pose.m12, -pose.m22))
         view.distance = distance
-        view.orthographic = camera.projection == 1
+        view.orthographic = camera.projection == .Orthographic
         view.halfHeight = camera.orthoSize
         view.target = if view.orthographic then Vec3(eye.x, eye.y, eye.z - 100.0)
             else v3add(eye, v3scale(forward, distance))
@@ -116,6 +118,22 @@ impl Time { func fromGame(frame: Game!): Time& = frame.time }
 impl App { func fromGame(frame: Game!): App! = frame.window }
 impl SceneView { func fromGame(frame: Game!): SceneView& = frame.view }
 impl AudioOutput { func fromGame(frame: Game!): AudioOutput! = frame.audio }
+/** Workshop camera follows the one pilot receiving keyboard input. */
+@System(phase: .PostUpdate)
+func followPilot(frame: Game!, pilots: @query [VehiclePilot&,PilotMotion&,Transform&]) {
+    pilots.unpack { _, pilot, motion, pose ->
+        if motion.active && pilot.chaseCamera && !frame.camera.orthographic {
+            fin airborne = pilot.kind == .Plane || pilot.kind == .Helicopter
+            fin angle = (pose.rotation.y-frame.camera.yaw)*degreesToRadians
+            fin blend = 1.0-exp(-8.0*frame.time.deltaSecs)
+            frame.camera.yaw += atan2(sin(angle),cos(angle))*blend/degreesToRadians
+            frame.camera.pitch = if airborne then -13.0 else -16.0
+            frame.camera.distance = if airborne then 16.0 else if pilot.kind == .Bicycle || pilot.kind == .Motorcycle then 5.2 else 8.5
+            frame.camera.target = pose.translation.add(.(0.0,0.64,0.0))
+        }
+    }
+}
+
 impl EditorCamera { func fromGame(frame: Game!): EditorCamera& = frame.camera }
 impl Anchor { func fromGame(frame: Game!): Anchor = Anchor(frame.overlay, frame.overlay.root) }
 impl ParticlePipelines {
@@ -231,7 +249,7 @@ func updateSceneView(frame: Game!, viewProj: Mat4&, rect: ViewRect&) {
 pack ParticleRuntime {
     var system: ParticleSystem = .()
     var capacity: Int = 0
-    var simulation: Int = -1
+    var simulation: ParticleSimulation = .GPU
 }
 
 /** Compiles the particle stages once; answers whether they are ready. */
@@ -262,7 +280,7 @@ func simulateSceneEmitters(frame: Game!) {
             if !storageHas<ParticleRuntime>(runtimes, entity) || storageGet<ParticleRuntime>(runtimes, entity).capacity != wanted ||
                 storageGet<ParticleRuntime>(runtimes, entity).simulation != emitter.simulation {
                 storageInsert<ParticleRuntime>(runtimes, entity, ParticleRuntime(particleSystem(frame.window.gpu.device, frame.window.gpu.queue,
-                    wanted, emitter.simulation == 1, 1), wanted, emitter.simulation))
+                    wanted, emitter.simulation == .GPU, 1), wanted, emitter.simulation))
             }
             let store = ensureStorage<ParticleRuntime>(frame.world)
             store.values[storageIndexOf<ParticleRuntime>(store, entity)].system.simulate(frame.particles, emitter, seen, worldPosition(frame.world, entity))

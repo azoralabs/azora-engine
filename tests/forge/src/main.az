@@ -1,0 +1,215 @@
+import std.io
+import std.string
+import std.math
+import engine.core
+import engine.io
+import engine.gpu
+import engine.ecs
+import engine.physics.d3
+import engine.math
+import engine.scene
+import engine.scene.io
+import engine.vehicles
+import engine.vehicles.workshop
+import engine.lifeforge
+
+func checkWheels(count: Int) {
+    var world: World = .()
+    fin root = buildVehicle(world,.(0.0,0.0,0.0),.Car,.(wheels: count))
+    fin cfg = configuredVehicle(world,root,.Car)
+    for w: Int in 0..<count {
+        fin twin = oppositeWheel(cfg,w)
+        assert twin >= 0 && twin < count panic "anti-roll partner"
+        assert wheelX(cfg,twin) == -wheelX(cfg,w) && wheelZ(cfg,twin) == wheelZ(cfg,w) panic "symmetry"
+    }
+    startPilot(world,root,.())
+    let motion = ensureStorage<PilotMotion>(world)
+    for i: Int in 0..<480 {
+        simulateVehicle(world,root,motion.values[0].ground,.(if i < 180 then 0.0 else 0.65),gravity3d(),1.0/120.0)
+    }
+    fin car = storageGet<Vehicle>(ensureStorage(world),root)
+    assert car.grounded == count && car.speed > 1.0 && absValue(car.roll) < 0.08 panic "launch ${count} wheels"
+}
+
+func testSkinJoints() {
+    var world: World = .()
+    fin body = lifeNode(world,Entity::invalid,"Body",.(0.0,0.0,0.0),false)
+    storageInsert<LifeRig>(ensureStorage(world),body,.())
+    fin elbow = skinJoint(world,body,"Arm",0,.(1.0,0.0,0.0))
+    skinJoint(world,elbow,"Hand",1,.(2.0,0.0,0.0),2)
+    assert skinEdits(world,body,4).size == 0 panic "identity pose"
+    lifeKey(world,elbow,0,.(0.0,0.0,0.0))
+    lifeKey(world,elbow,30,.(0.0,0.0,90.0))
+    fin saved = poseRigs(world,1.0,true,body)
+    fin edits = skinEdits(world,body,4)
+    assert edits.size == 1 panic "active control"
+    fin source = azAlloc(256)
+    fin output = azAlloc(256)
+    for i: Int in 0..<4 then pokeMat4(source,(i as Long)*64,mat4Translation(2.0,0.0,0.0))
+    posePalette(world,body,4,edits,source,output)
+    for i: Int in 0..<3 {
+        fin result = peekMat4(output,(i as Long)*64)
+        assert absValue(result.m03-3.0) < 0.0001 && absValue(result.m13+1.0) < 0.0001 panic "posed joint hierarchy"
+    }
+    assert peekMat4(output,192).m03 == 2.0 && peekMat4(source,0).m03 == 2.0 panic "shared mesh and other joints untouched"
+    azFree(output)
+    azFree(source)
+    restoreRigPreview(world,saved)
+    assert skinEdits(world,body,4).size == 0 panic "clean restore"
+}
+
+func testExpressions() {
+    var world: World = .()
+    fin body = lifeNode(world,Entity::invalid,"Actor",.(0.0,0.0,0.0),false)
+    storageInsert<LifeRig>(ensureStorage(world),body,.(frames: 180))
+    fin joint = skinJoint(world,body,"Pivot",0,.(0.0,0.0,0.0))
+    lifeKey(world,joint,76,.(0.0,20.0,0.0))
+    fin region = sculptControl(world,body,"Region",.(0.1,0.0,0.0),.(0.01,0.01,0.01))
+    expressionArc(world,region,0,76,144,0.0048)
+    fin other = world.spawn()
+    fin data = azAlloc(64*48)
+    assert packMorphs(world,body,data) == 0 panic "rest expression"
+    fin prior = writeScene(world)
+    fin saved = poseRigs(world,0.0,true,body,76.0)
+    assert packMorphs(world,body,data) == 1 panic "facial animation"
+    assert skinEdits(world,body,56).size == 1 panic "head correction"
+    assert packMorphs(world,other,data) == 0 && skinEdits(world,other,56).size == 0 panic "actor isolation"
+    restoreRigPreview(world,saved)
+    assert packMorphs(world,body,data) == 0 && writeScene(world) == prior panic "restore expression"
+    var restored: World = .()
+    readScene(restored,prior)
+    assert storageLength<SkinMorph>(ensureStorage(restored)) == 1 panic "expression round trip"
+    assert storageLength<SkinJoint>(ensureStorage(restored)) == 1 panic "control map round trip"
+    azFree(data)
+}
+
+func testPortrait() {
+    var world: World = .()
+    fin actor = buildLife(world,.(0.0,0.0,0.0),.(),.("Actors/Face.azskin","Actors/Face.png"))
+    fin head = storageEntityAt<Portrait>(ensureStorage(world),0)
+    assert rigOwner(world,head) == actor panic "portrait ownership"
+    assert storageGet<LifeSkin>(ensureStorage(world),head).mesh == "Actors/Face.azskin" panic "custom asset"
+    assert storageLength<FaceTrack>(ensureStorage(world)) == 9 panic "face tracks"
+    fin plain = buildLife(world,.(1.0,0.0,0.0),.())
+    assert storageLength<Portrait>(ensureStorage(world)) == 1 panic "no implicit portrait asset"
+    fin before = writeScene(world)
+    fin data = azAlloc(96)
+    fin saved = poseRigs(world,0.0,true,actor,54.0)
+    portraitUniforms(world,head,data)
+    assert peekFloat32(data,48) == 1.0 && peekFloat32(data,52) == 1.0 panic "closed eyelids"
+    assert peekFloat32(data,76) < 0.0 panic "gaze"
+    portraitUniforms(world,plain,data)
+    assert peekFloat32(data,48) == 0.0 panic "no shared expressions"
+    restoreRigPreview(world,saved)
+    assert writeScene(world) == before panic "preview isolation"
+    var copy: World = .()
+    readScene(copy,before)
+    assert storageLength<FaceTrack>(ensureStorage(copy)) == 9 panic "expression round trip"
+    fin other = storageEntityAt<Portrait>(ensureStorage(copy),0)
+    poseRigs(copy,1.8)
+    portraitUniforms(copy,other,data)
+    assert peekFloat32(data,48) == 1.0 panic "runtime blink"
+    azFree(data)
+}
+
+func testLimbIK() {
+    var upper: Transform = .(rotation: .(12.0,23.0,7.0))
+    var hinge: Transform = .(translation: .(0.0,-0.4,0.0))
+    fin tip: Transform = .(translation: .(0.0,-0.3,0.0))
+    fin goal: Vec3 = .(0.17,-0.41,0.12)
+    fin pole: Vec3 = .(0.0,0.0,1.0)
+    assert solveLimb(upper,hinge,tip,goal,pole) panic "solve"
+    assert limbOffset(upper,hinge,tip).distanceTo(goal) < 0.00001 panic "IK target"
+    assert transformQuat(upper.rotation).rotate(hinge.translation).z > 0.0 panic "IK pole"
+    assert solveLimb(upper,hinge,tip,.(0.0,0.0,5.0),pole) panic "parallel pole"
+    assert limbOffset(upper,hinge,tip).distanceTo(.(0.0,0.0,0.7)) < 0.00001 panic "reach"
+    assert solveLimb(upper,hinge,tip,vec3Zero(),pole) panic "fold"
+    assert absValue(limbOffset(upper,hinge,tip).length-0.1) < 0.00001 panic "inner reach"
+    assert !solveLimb(upper,hinge,.(),goal,pole) panic "degenerate limb"
+}
+
+func main() {
+    testPortrait()
+    testLimbIK()
+    testSkinJoints()
+    testExpressions()
+    var scene: World = .()
+    fin camera = scene.spawn()
+    storageInsert<Camera3d>(ensureStorage(scene),camera,.(projection: .Orthographic))
+    storageInsert<Mesh3d>(ensureStorage(scene),camera,.(shape: .Cylinder))
+    storageInsert<Light3d>(ensureStorage(scene),camera,.(kind: .Spot))
+    storageInsert<VehiclePilot>(ensureStorage(scene),camera,.(kind: .Helicopter))
+    storageInsert<RigTrack>(ensureStorage(scene),camera,.(interpolation: .Hold))
+    fin doc = writeScene(scene)
+    assert indexOf(doc,"\"Orthographic\"") >= 0 && indexOf(doc,"\"Helicopter\"") >= 0 panic "enum names ${doc}"
+    var restored: World = .()
+    assert readScene(restored,doc) == 1 panic "enum read"
+    fin object = restored.entityAt(0)
+    assert storageGet<Camera3d>(ensureStorage(restored),object).projection == .Orthographic panic "projection"
+    assert storageGet<Mesh3d>(ensureStorage(restored),object).shape == .Cylinder panic "shape"
+    assert storageGet<VehiclePilot>(ensureStorage(restored),object).kind == .Helicopter panic "vehicle"
+    assert storageGet<Light3d>(ensureStorage(restored),object).kind == .Spot panic "light"
+    assert storageGet<RigTrack>(ensureStorage(restored),object).interpolation == .Hold panic "interpolation"
+    var fleet: World = .()
+    for kind in [VehicleKind.Car,VehicleKind.Bicycle,VehicleKind.Motorcycle,VehicleKind.Boat,VehicleKind.Helicopter,VehicleKind.Plane] {
+        fin root = buildVehicle(fleet,.(0.0,0.0,0.0),kind)
+        startPilot(fleet,root,.(kind: kind))
+    }
+    fin first = focusPilot(fleet,false)
+    assert first.isValid && focusPilot(fleet,false) == first panic "stable focus"
+    for i: Int in 0..<5 then assert focusPilot(fleet,true) != first panic "tab"
+    assert focusPilot(fleet,true) == first panic "wrap"
+    checkWheels(3)
+    checkWheels(4)
+    checkWheels(5)
+    checkWheels(6)
+    checkWheels(10)
+    checkWheels(16)
+    var motion: PilotMotion = .()
+    var pose: Transform = .()
+    for i: Int in 0..<360 then flyRotor(.(),.(lift: 1.0),motion,pose,0.0,1.0/120.0)
+    assert pose.translation.y > 4.0 panic "collective"
+    for i: Int in 0..<720 then flyRotor(.(),.(brake: true),motion,pose,0.0,1.0/120.0)
+    assert pose.translation.y == 1.05 && motion.velocity.y == 0.0 panic "touchdown"
+    var world: World = .()
+    fin human = buildLife(world,.(0.0,0.0,0.0),.())
+    let garments = ensureStorage<WardrobePart>(world)
+    var coats = 0
+    for i: Int in 0..<storageLength<WardrobePart>(garments) {
+        fin part = storageEntityAt<WardrobePart>(garments,i)
+        if garments.values[i].slot != .Coat then continue
+        assert !storageGet<Visibility>(ensureStorage(world),part).visible panic "coat hidden"
+        dressPart(world,part,garments.values[i],.Coat,.(0.21,0.12,0.33,1.0))
+        assert storageGet<Visibility>(ensureStorage(world),part).visible panic "coat worn"
+        assert storageGet<StandardMaterial>(ensureStorage(world),part).color.r == 0.21 panic "coat fabric"
+        assert rigOwner(world,part) == human panic "clothing rig"
+        coats++
+    }
+    assert coats == 1 panic "coat count"
+    fin animal = buildLife(world,.(1.0,0.0,0.0),.(kind: .Animal,tail: 5))
+    buildLife(world,.(3.0,0.0,0.0),.(kind: .Creature,pairs: 4,tail: 12))
+    fin text = writeScene(world)
+    var copy: World = .()
+    readScene(copy,text)
+    assert storageLength<LifeRig>(ensureStorage(copy)) == 3 panic "round trip"
+    fin prior = writeScene(copy)
+    fin saved = poseRigs(copy,1.3,true)
+    assert saved.size > 20 && writeScene(copy) != prior panic "posed"
+    restoreRigPreview(copy,saved)
+    assert writeScene(copy) == prior panic "non destructive"
+    var track: RigTrack = .()
+    writeKey(track,0,10,.(translation: .(10.0,0.0,0.0)))
+    writeKey(track,0,0,.())
+    writeKey(track,0,10,.(translation: .(20.0,0.0,0.0)))
+    fin keys = readKeys(track.keys)
+    assert keys.size == 2 && sampleKeys(keys,0,5.0,.Linear,.()).translation.x == 10.0 panic "interpolation"
+    writeKey(track,0,10,.(),true)
+    assert readKeys(track.keys).size == 1 panic "remove"
+    world.setParent(human,animal)
+    world.setParent(animal,human)
+    assert !world.getParent(animal).isValid panic "cycle"
+    world.despawn(animal)
+    world.spawn()
+    assert !world.getParent(human).isValid panic "slot reuse"
+    println("forge ok")
+}

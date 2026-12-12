@@ -7,12 +7,19 @@ pack SkinLighting {
     var lightFrame: Float4
     var blend: Float4
     var eye: Float4
+    var iris: Float4
+    var complexion: Float4
+    var hair: Float4
+    var lids: Float4
+    var mouth: Float4
+    var finish: Float4
 }
 
 pack SkinUniforms {
     var clip: Float4x4
     var model: Float4x4
     var lighting: SkinLighting
+    var controls: Float4
 }
 
 pack SkinVertex {
@@ -26,6 +33,10 @@ pack SkinVertex {
     var world: Float3
     @Location(3)
     var normal: Float3
+    @Location(4)
+    var detail: Float4
+    @Location(5)
+    var materialMap: Float4
 }
 
 func palette(bones: @ReadOnlyStorage Float4x4, joints: UInt4, weights: Float4): Float4x4 {
@@ -41,12 +52,50 @@ func skinVertex(
     previous: @ReadOnlyStorage(3) Float4x4
     older: @ReadOnlyStorage(4) Float4x4
     u: @Uniform(5) SkinUniforms
+    regions: @ReadOnlyStorage(6) Float4
+    expressions: @ReadOnlyStorage(7) Float4
 ): SkinVertex {
     fin base = Int(id) * 16
-    fin joints: UInt4 = min(UInt4(vertices[base + 8], vertices[base + 9], vertices[base + 10], vertices[base + 11]), UInt4(UInt(u.lighting.blend.z) - 1))
-    fin weights: Float4 = Float4(vertices[base + 12], vertices[base + 13], vertices[base + 14], vertices[base + 15])
-    fin p: Float4 = Float4(vertices[base], vertices[base + 1], vertices[base + 2], 1)
-    fin n: Float4 = Float4(vertices[base + 3], vertices[base + 4], vertices[base + 5], 0)
+    var joints: UInt4 = UInt4(0)
+    var weights: Float4 = Float4(vertices[base + 12], vertices[base + 13], vertices[base + 14], vertices[base + 15])
+    fin original: Float3 = Float3(vertices[base],vertices[base + 1],vertices[base + 2])
+    var point: Float3 = original
+    var direction: Float3 = Float3(vertices[base + 3],vertices[base + 4],vertices[base + 5])
+    var detail: Float4 = Float4(0)
+    var materialMap: Float4 = Float4(0)
+    if u.controls.y > 0 {
+        materialMap = weights
+        weights = Float4(1,0,0,0)
+        detail = Float4(vertices[base+8],vertices[base+9],vertices[base+10],vertices[base+11])
+        if Int(id) < Int(u.controls.y) {
+            fin row = Int(id)*14
+            fin a: Float4 = u.lighting.lids
+            fin b: Float4 = u.lighting.mouth
+            point += expressions[row].xyz*a.x + expressions[row+2].xyz*a.y + expressions[row+4].xyz*a.z + expressions[row+6].xyz*a.w
+            direction += expressions[row+1].xyz*a.x + expressions[row+3].xyz*a.y + expressions[row+5].xyz*a.z + expressions[row+7].xyz*a.w
+            point += expressions[row+8].xyz*b.x + expressions[row+10].xyz*b.y + expressions[row+12].xyz*b.z
+            direction += expressions[row+9].xyz*b.x + expressions[row+11].xyz*b.y + expressions[row+13].xyz*b.z
+        }
+        if detail.x > 2.5 && detail.x < 3.5 {
+            materialMap = Float4(normalize((u.model*Float4(materialMap.xyz,0)).xyz),materialMap.w)
+            point -= Float3(0,0.001*materialMap.w*(u.lighting.hair.w-1.0)*smoothstep(0.48,1.0,detail.y),0)
+        }
+    } else {
+        joints = min(UInt4(vertices[base + 8],vertices[base + 9],vertices[base + 10],vertices[base + 11]),UInt4(UInt(u.lighting.blend.z)-1))
+    }
+    var i = 0
+    while i < Int(u.controls.x) {
+        fin invRadius: Float3 = regions[i*3+1].xyz
+        fin q: Float3 = (original - regions[i*3].xyz) * invRadius
+        fin d: Float = saturate(1.0 - dot(q,q))
+        fin delta: Float3 = regions[i*3+2].xyz
+        // Smooth compact support and its derivative for normal correction.
+        point += delta * (d*d)
+        direction += q * invRadius * (4.0*d*dot(direction,delta))
+        i += 1
+    }
+    fin p: Float4 = Float4(point,1)
+    fin n: Float4 = Float4(direction,0)
     var a: Float4x4 = palette(pose, joints, weights)
     var b: Float4x4 = palette(next, joints, weights)
     var moved: Float4 = mix(a * p, b * p, u.lighting.lightFrame.w)
@@ -60,7 +109,77 @@ func skinVertex(
     fin world: Float4 = u.model * moved
     fin worldNormal: Float3 = normalize((u.model * normal).xyz)
     fin diffuse: Float = saturate(dot(worldNormal, normalize(u.lighting.lightFrame.xyz)))
-    return .(u.clip * world, Float2(vertices[base + 6], vertices[base + 7]), 0.60 + 0.40 * diffuse, world.xyz, worldNormal)
+    return .(u.clip * world, Float2(vertices[base + 6], vertices[base + 7]), 0.60 + 0.40 * diffuse, world.xyz, worldNormal, detail, materialMap)
+}
+
+func skinNoise(p: Float2): Float = fract(sin(dot(p, Float2(33.27,71.43)))*27451.58)
+
+// Corneal reflection stays on the convex surface as the iris turns underneath.
+func eyeLight(input: SkinVertex, u: SkinLighting, n: Float3, v: Float3): Float3 {
+    fin pivot: Float2 = Float2(u.mouth.w*input.materialMap.z-input.detail.y*0.012,u.finish.x*input.materialMap.w-0.032)
+    fin st: Float2 = (input.uv-pivot)*input.materialMap.xy
+    fin r: Float = length(st)
+    fin angle: Float = atan2(st.y,st.x)
+    fin fibers: Float = sin(98.0*angle+sin(25.0*angle)+r*6.0)*0.07+sin(169.0*angle-r*5.0)*0.04
+    fin ring: Float = 0.4+0.55*smoothstep(0.27,0.6,r)-0.58*smoothstep(0.72,1.0,r)
+    fin tint: Float3 = u.iris.xyz*(ring+fibers)+Float3(0.17,0.09,0.028)*(1.0-smoothstep(0.35,0.64,r))
+    fin iris: Float3 = mix(Float3(0.048,0.039,0.033),tint,smoothstep(0.365,0.415,r))
+    fin white: Float3 = mix(Float3(0.915,0.875,0.84),Float3(0.55,0.31,0.28),smoothstep(0.38,0.91,abs(input.uv.x)))
+    fin shadow: Float = 0.887-0.54*smoothstep(-0.05,0.28,input.uv.y)-0.26*smoothstep(0.11,0.33,-input.uv.y)
+    fin reflection: Float3 = reflect(-v,n)
+    fin window: Float2 = abs(reflection.xy-Float2(0.07,0.17))
+    fin shine: Float = (1.0-smoothstep(0.136,0.197,window.x))*(1.0-smoothstep(0.065,0.122,window.y))
+    fin glint: Float = pow(saturate(dot(reflection,normalize(Float3(-0.56,0.16,1.0)))),145.0)
+    return saturate(mix(iris,white,smoothstep(0.93,1.03,r))*shadow+Float3(1.0,0.98,0.92)*(shine*0.52+glint*0.18))
+}
+
+func portraitLight(input: SkinVertex, u: SkinLighting, base: Float3): Float3 {
+    fin n: Float3 = normalize(input.normal)
+    fin v: Float3 = normalize(u.eye.xyz-input.world)
+    fin l: Float3 = normalize(normalize(u.lightFrame.xyz)+Float3(0.35,0.18,1.12))
+    fin h: Float3 = normalize(v+l)
+    fin kind: Float = input.detail.x
+    if kind > 3.5 then return Float3(0.79,0.72,0.64)*(0.43+0.51*saturate(n.z))
+    if kind > 2.5 {
+        fin t: Float = input.detail.y
+        fin seed: Float = input.detail.z
+        fin streak: Float = sin(input.uv.x*22.0+seed*15.0+t*6.0)
+        fin strand: Float3 = normalize(input.materialMap.xyz)
+        fin tilt: Float = dot(strand,h)+0.045*streak+0.12*(seed-0.5)
+        fin primary: Float = exp(-48.0*(tilt-0.11)*(tilt-0.11))
+        fin secondary: Float = exp(-16.0*(tilt+0.24)*(tilt+0.24))
+        fin fresnel: Float = pow(1.0-saturate(abs(dot(n,v))),3.0)
+        fin shade: Float = input.detail.w*(0.62+0.34*abs(dot(n,l)))*(0.77+0.38*seed+0.15*streak)
+        fin light: Float = 0.30+0.70*abs(dot(n,h))
+        fin sheen: Float = light*(0.18*primary+0.07*secondary)*(0.62+0.4*seed+0.22*streak)
+        return saturate(u.hair.xyz*shade+Float3(1.0,0.92,0.82)*(sheen+0.09*fresnel))
+    }
+    if kind > 1.5 then return u.hair.xyz*input.detail.w*0.74+Float3(0.069,0.042,0.032)
+    if kind > 0.5 then return eyeLight(input,u,n,v)
+    fin grain: Float = skinNoise(floor(input.uv*Float2(2210.0,5900.0)))-0.5
+    fin lip: Float = input.detail.z
+    fin ao: Float = input.detail.y
+    fin blush: Float = input.materialMap.x
+    fin makeup: Float = u.finish.z
+    fin brow: Float = input.materialMap.y
+    fin scalp: Float = input.materialMap.z*smoothstep(0.0,0.05,u.hair.w)
+    fin faceColor: Float3 = mix(base,u.hair.xyz*0.96,scalp)
+    fin pigment: Float3 = mix(faceColor,min(u.hair.xyz*0.84,Float3(0.34,0.26,0.19)),brow*0.74)
+    fin diffuse: Float3 = pigment*u.complexion.xyz*(Float3(1.0,1.0,1.0)+Float3(0.029,-0.17,-0.13)*makeup*(blush+lip))
+    fin ndl: Float = dot(n,l)
+    fin soft: Float3 = saturate((Float3(ndl)+Float3(0.58,0.35,0.27))/Float3(1.58,1.35,1.27))
+    fin fill: Float = 0.166+u.finish.w*0.395
+    fin occ: Float = (0.25+0.75*ao)*(1.0-0.24*input.materialMap.w*smoothstep(0.0,0.05,u.hair.w))
+    fin lit: Float3 = diffuse*(1.0-0.59*input.detail.w)*sqrt((Float3(fill)+soft*(1.05-fill))*occ)
+    fin grazing: Float = pow(1.0-saturate(dot(n,v)),3.0)
+    fin nv: Float = saturate(dot(n,h))
+    fin lobe: Float = pow(nv,37.0+36.0*u.finish.y)*(0.118+0.17*lip)
+    fin poreCell: Float2 = input.uv*Float2(880,2347)
+    fin variation: Float = skinNoise(floor(poreCell))
+    fin spot: Float = 1.0-smoothstep(0.01,0.42,length(fract(poreCell)-Float2(0.5)))
+    fin freckles: Float = spot*smoothstep(0.93,0.995,variation)*(blush+0.18)
+    fin pore: Float = grain*u.complexion.w*(0.053+0.07*lobe)
+    return saturate(lit-Float3(0.085,0.115,0.1)*freckles*u.complexion.w+Float3(1.0,0.95,0.90)*(lobe*u.finish.y*occ+grazing*0.055+pore))
 }
 
 @Fragment
@@ -72,6 +191,10 @@ func skinFragment(
 ): Float4 {
     fin color: Float4 = albedo.sample(linearClamp, input.uv)
     fin base: Float3 = color.rgb / max(color.a, 0.48)
+    if u.iris.w > 0.5 {
+        if input.detail.x > 2.5 && input.detail.x < 3.5 && u.hair.w < 0.01 then discardFragment()
+        return Float4(portraitLight(input,u,base),1)
+    }
     if u.blend.w < 0.5 {
         if color.a < 0.48 then discardFragment()
         return Float4(base * input.light, 1)

@@ -39,13 +39,24 @@ import engine.objc
 import engine.objc.shader
 import engine.io
 
+@SceneEnum
+enum ParticleSimulation: Int { CPU(0) GPU(1) }
+
+@SceneEnum
+enum ParticleSpawn: Int { Point(0) Sphere(1) Box(2) CameraBox(3) }
+
+@SceneEnum
+enum ParticleShape: Int { Billboard(0) Streak(1) }
+
+@SceneEnum
+enum ParticleCollision: Int { None(0) Kill(1) Bounce(2) }
+
 /** What an emitter makes: where particles appear, how they move and fall, what they look like, what they hit. */
 @Component
 @Inspectable(title: "Particle Emitter", serializedName: "ParticleEmitter", icon: "sparkles", category: "Effects", order: 40)
 pack ParticleEmitter derives Clone {
     var enabled: Bool = true
-    @Choice(options: "CPU|GPU")
-    var simulation: Int = 1
+    var simulation: ParticleSimulation = .GPU
     @Range(min: 1.0, max: 1000000.0, step: 1.0)
     var capacity: Int = 2000
     /** New particles per second (a camera box keeps its whole pool alive instead). */
@@ -55,8 +66,7 @@ pack ParticleEmitter derives Clone {
     var lifeMin: Double = 1.0
     @Range(min: 0.01, max: 60.0, step: 0.01)
     var lifeMax: Double = 2.0
-    @Choice(options: "Point|Sphere|Box|Camera Box")
-    var spawn: Int = 0
+    var spawn: ParticleSpawn = .Point
     /** A box's half sizes, a sphere's radius (x). */
     var extent: Vec3 = .(1.0, 1.0, 1.0)
     var velocity: Vec3 = .(0.0, 2.0, 0.0)
@@ -80,8 +90,7 @@ pack ParticleEmitter derives Clone {
     var sizeEnd: Double = 0.02
     var colorStart: Rgba = .(1.0, 1.0, 1.0, 1.0)
     var colorEnd: Rgba = .(1.0, 1.0, 1.0, 0.0)
-    @Choice(options: "Billboard|Streak")
-    var shape: Int = 0
+    var shape: ParticleShape = .Billboard
     /** Seconds of motion a streak shows. */
     @Range(min: 0.0, max: 0.5, step: 0.001)
     var streak: Double = 0.016
@@ -93,8 +102,7 @@ pack ParticleEmitter derives Clone {
     var softness: Double = 0.3
     @Range(min: 0.0, max: 10.0, step: 0.01)
     var nearFade: Double = 0.3
-    @Choice(options: "None|Kill|Bounce")
-    var collision: Int = 0
+    var collision: ParticleCollision = .None
     /** How far behind a surface a particle may be and still count as hitting it. */
     @Range(min: 0.01, max: 10.0, step: 0.01)
     var thickness: Double = 0.5
@@ -347,14 +355,14 @@ func writeParticleBlock(block: Long, emitter: ParticleEmitter&, view: ParticleVi
     particlePoke(block, 192, view.eyeX, view.eyeY, view.eyeZ, view.time)
     particlePoke(block, 208, view.delta, emitter.gravity, emitter.drag, emitter.terminalSpeed)
     particlePoke(block, 224, view.windX, view.windY, view.windZ, emitter.wind)
-    particlePoke(block, 240, emitter.spawn as Double, emitter.extent.x, emitter.extent.y, emitter.extent.z)
+    particlePoke(block, 240, emitter.spawn.value as Double, emitter.extent.x, emitter.extent.y, emitter.extent.z)
     particlePoke(block, 256, origin.x, origin.y, origin.z, emitter.spread)
     particlePoke(block, 272, emitter.velocity.x, emitter.velocity.y, emitter.velocity.z, emitter.turbulence)
     particlePoke(block, 288, emitter.lifeMin, if emitter.lifeMax > emitter.lifeMin then emitter.lifeMax else emitter.lifeMin, active as Double, capacity as Double)
     particlePoke(block, 304, emitter.sizeStart, emitter.sizeEnd, emitter.streak, emitter.softness)
     particlePoke(block, 320, emitter.colorStart.r, emitter.colorStart.g, emitter.colorStart.b, emitter.colorStart.a)
     particlePoke(block, 336, emitter.colorEnd.r, emitter.colorEnd.g, emitter.colorEnd.b, emitter.colorEnd.a)
-    particlePoke(block, 352, emitter.shape as Double, emitter.lit, view.focal, emitter.collision as Double)
+    particlePoke(block, 352, emitter.shape.value as Double, emitter.lit, view.focal, emitter.collision.value as Double)
     particlePoke(block, 368, view.fullWidth, view.fullHeight, view.depthWidth, view.depthHeight)
     particlePoke(block, 384, view.near, view.far, emitter.thickness, emitter.bounce)
     particlePoke(block, 400, view.lightX, view.lightY, view.lightZ, view.lightStrength)
@@ -408,7 +416,7 @@ func ParticleSystem!.nextRandom(): Double {
  */
 func ParticleSystem!.simulate(pipes: ParticlePipelines&, emitter: ParticleEmitter&, view: ParticleView&, origin: Vec3&, intensity: Double = 1.0) {
     fin share = if intensity < 0.0 then 0.0 else if intensity > 1.0 then 1.0 else intensity
-    fin box = emitter.spawn == 3
+    fin box = emitter.spawn == .CameraBox
     self.active = if box then ((self.capacity as Double) * share) as Int else self.capacity
     self.carry += emitter.rate * share * view.delta
     var spawned = if box then 0 else self.carry as Int
@@ -467,7 +475,7 @@ func ParticleSystem&.draw(pipes: ParticlePipelines&, emitter: ParticleEmitter&, 
     send3(encoder, sel("setFragmentBytes:length:atIndex:"), pipes.block, particleBlockBytes, 1)
     send2(encoder, sel("setFragmentTexture:atIndex:"), depth, 0)
     // 4 = triangle strip: four vertices a particle; only the active are instanced.
-    fin instances = if emitter.spawn == 3 then self.active else self.capacity
+    fin instances = if emitter.spawn == .CameraBox then self.active else self.capacity
     send4(encoder, sel("drawPrimitives:vertexStart:vertexCount:instanceCount:"), 4, 0, 4, instances as Long)
 }
 
@@ -475,7 +483,7 @@ func ParticleSystem&.draw(pipes: ParticlePipelines&, emitter: ParticleEmitter&, 
 func simulateOnCpu(system: ParticleSystem!, emitter: ParticleEmitter&, view: ParticleView&, origin: Vec3&, spawned: Int) {
     if system.state == 0 || system.particles == 0 then return
     fin capacity = system.capacity
-    fin box = emitter.spawn == 3
+    fin box = emitter.spawn == .CameraBox
     if box && !system.filled {
         for i: Int in 0..<capacity {
             cpuSpawn(system, i, emitter, view, origin, false)
@@ -566,7 +574,7 @@ func cpuSpawn(system: ParticleSystem!, slot: Int, emitter: ParticleEmitter&, vie
     var y = origin.y
     var z = origin.z
     when emitter.spawn {
-        1 -> {
+        .Sphere -> {
             // Inside a sphere: a direction, and a radius whose cube is uniform.
             fin up = ry * 2.0 - 1.0
             fin around = rz * 6.283185307179586
@@ -576,12 +584,12 @@ func cpuSpawn(system: ParticleSystem!, slot: Int, emitter: ParticleEmitter&, vie
             y += up * radius
             z += flat * sin(around) * radius
         }
-        2 -> {
+        .Box -> {
             x += (rx * 2.0 - 1.0) * emitter.extent.x
             y += (ry * 2.0 - 1.0) * emitter.extent.y
             z += (rz * 2.0 - 1.0) * emitter.extent.z
         }
-        3 -> {
+        .CameraBox -> {
             x = view.eyeX + (rx * 2.0 - 1.0) * emitter.extent.x
             y = if top then view.eyeY + emitter.extent.y * (1.0 - 0.1 * ry) else view.eyeY + (ry * 2.0 - 1.0) * emitter.extent.y
             z = view.eyeZ + (rz * 2.0 - 1.0) * emitter.extent.z

@@ -90,6 +90,8 @@ pack App {
     var pool: Long
     var closing: Bool
     var everVisible: Bool
+    /** Optional native tool window that owns its own AppKit text and pointer input. */
+    var nativeInputWindow: Long = 0
     /** Benchmark: frame() ends the loop after this many frames (AZORA_FRAME_LIMIT); 0 never. */
     var frameLimit: Int = 0
     var framesRun: Int = 0
@@ -653,6 +655,10 @@ impl App {
             fin ev = send4(nsapp, sel("nextEventMatchingMask:untilDate:inMode:dequeue:"), maskAny, distantPast, mode, Long(1))
             if ev == 0 then break
             fin evType = send0(ev, sel("type"))
+            if self.nativeInputWindow != 0 && send0(ev,sel("window")) == self.nativeInputWindow {
+                send1(nsapp,sel("sendEvent:"),ev)
+                continue
+            }
 
             if (evType == 10 || evType == 11 || evType == 12) && self.traceEvents != 0 {
                 fin count = azPeek64(self.traceEvents, 0)
@@ -728,6 +734,11 @@ impl App {
         // quit it), and a game kept driving on a key let go elsewhere. Held
         // keys are dropped while inactive, and the modifiers always follow the
         // keyboard's actual state.
+        if self.nativeInputWindow != 0 && send0(nsapp,sel("keyWindow")) == self.nativeInputWindow {
+            for key: Int in 0..<2048 then azPoke8(self.inp.state,key as Long,0)
+            for button: Int in 0..<3 then azPoke8(self.inp.state,4096+(button as Long),0)
+            return
+        }
         if (send0(nsapp, sel("isActive")) & 255) == 0 {
             for key: Int in 0..<2048 then azPoke8(self.inp.state, key as Long, 0)
         }

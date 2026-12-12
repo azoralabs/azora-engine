@@ -13,6 +13,7 @@ import engine.objc.shader
 import engine.platform
 import engine.scene
 import engine.scene.transforms
+exposed import engine.render.skincontrols
 
 pack SkinClip derives (Copy, Clone) {
     var first: Int = 0
@@ -32,6 +33,7 @@ pack SkinnedMesh derives Clone {
     var transition: Double = 1.0
     /** Optional UV atlas packing tangent-space normal X/Y and perceptual roughness in RGB. */
     var surface: String = ""
+    var followParentPose: Bool = false
 }
 
 @Component
@@ -54,6 +56,7 @@ pack SkinAsset {
     var indexCount: Int = 0
     var joints: Int = 0
     var frames: Int = 0
+    var expressionVertices: Int = 0
     var albedo: Long = 0
     var surface: Long = 0
 }
@@ -71,7 +74,11 @@ func readSkin(app: App&, root: String, actor: SkinnedMesh&, key: String): SkinAs
     if !projectAssetPath(actor.mesh) || !endsWith(actor.mesh, ".azskin") || !projectAssetPath(actor.texture) then return take asset
     var file = readFile("${root}/${actor.mesh}")
     defer { file.release() }
-    if file.size < 20 || !file.matches(0, "AZS1") then return take asset
+    if file.size < 20 then return take asset
+    fin portrait = file.matches(0,"AZP1")
+    if !portrait && !file.matches(0,"AZS1") then return take asset
+    fin header = if portrait then 24 else 20
+    if file.size < header then return take asset
     fin vertices = file.i32(4)
     fin indices = file.i32(8)
     fin joints = file.i32(12)
@@ -81,13 +88,17 @@ func readSkin(app: App&, root: String, actor: SkinnedMesh&, key: String): SkinAs
     fin indexOffset = (vertices as Long) * 64
     fin afterIndices = indexOffset + (indices as Long) * 4
     fin paletteOffset = ((afterIndices + 15) / 16) * 16
-    fin size = paletteOffset + (joints as Long) * (frames as Long) * 64
-    if size != (file.size as Long) - 20 then return take asset
+    // AZP1 appends seven position/normal delta pairs per animated vertex.
+    fin animated = if portrait then file.i32(20) else 0
+    if portrait && (animated < 1 || animated > vertices || joints != 1 || frames != 1) then return take asset
+    fin size = paletteOffset + (joints as Long) * (frames as Long) * 64 + (animated as Long)*224
+    if size != (file.size as Long) - (header as Long) then return take asset
     for i: Int in 0..<indices {
-        fin vertex = file.i32(20 + (indexOffset as Int) + i * 4)
+        fin vertex = file.i32(header + (indexOffset as Int) + i * 4)
         if vertex < 0 || vertex >= vertices then return take asset
     }
-    asset.mesh = send3(asset.device, sel("newBufferWithBytes:length:options:"), file.data + 20, size, 0)
+    asset.mesh = send3(asset.device, sel("newBufferWithBytes:length:options:"), file.data + (header as Long), size, 0)
+    asset.expressionVertices = animated
     asset.albedo = app.loadImage("${root}/${actor.texture}").texture
     if projectAssetPath(actor.surface) then asset.surface = app.loadImage("${root}/${actor.surface}").texture
     asset.indexCount = indices
@@ -136,12 +147,13 @@ func skinPose(asset: SkinAsset&, clip: SkinClip&, playhead: Double): SkinPose {
 }
 
 impl App {
-    func !.drawSkinnedMeshes(world: World!, root: String) {
+    func !.drawSkinnedMeshes(world: World!, root: String, only: Entity = .(-1,0)) {
         let gpu: AzGpu! = self.gpu
         let actors = ensureStorage<SkinnedMesh>(world)
         if storageLength<SkinnedMesh>(actors) == 0 || !gpu.hasEncoder || gpu.casting then return
         for row: Int in 0..<storageLength<SkinnedMesh>(actors) {
             fin entity = storageEntityAt<SkinnedMesh>(actors, row)
+            if only.isValid && entity != only then continue
             if !world.isAlive(entity) || !visibleInWorld(world, entity) then continue
             fin actor = actors.values[row].clone()
             fin index = skinAssetIndex(self, world, root, actor)
@@ -168,16 +180,29 @@ impl App {
             azCopy(gpu.scratch + 160, gpu.viewProj + 64, 12)
             azPokeF32(gpu.scratch, 172, gpu.ambient)
             send3(gpu.enc, sel("setVertexBuffer:offset:atIndex:"), asset.mesh, 0, 0)
-            send3(gpu.enc, sel("setVertexBuffer:offset:atIndex:"), asset.mesh, pose.first, 1)
-            send3(gpu.enc, sel("setVertexBuffer:offset:atIndex:"), asset.mesh, pose.next, 2)
-            send3(gpu.enc, sel("setVertexBuffer:offset:atIndex:"), asset.mesh, previous.first, 3)
-            send3(gpu.enc, sel("setVertexBuffer:offset:atIndex:"), asset.mesh, previous.next, 4)
-            send3(gpu.enc, sel("setVertexBytes:length:atIndex:"), gpu.scratch, 176, 5)
-            send3(gpu.enc, sel("setFragmentBytes:length:atIndex:"), gpu.scratch + 128, 48, 0)
+            fin owner = if actor.followParentPose then world.getParent(entity) else entity
+            fin slots: Array<Long> = [pose.first,pose.next,previous.first,previous.next]
+            fin buffer = if owner.isValid && storageLength<SkinJoint>(ensureStorage(world)) > 0 then
+                correctedPalettes(world,owner,asset.joints,gpu.device,asset.mesh,slots) else 0
+            for slot: Int in 0..<4 {
+                fin offset = if buffer == 0 then slots[slot] else (slot as Long)*(asset.joints as Long)*64
+                send3(gpu.enc,sel("setVertexBuffer:offset:atIndex:"),if buffer == 0 then asset.mesh else buffer,offset,(slot as Long)+1)
+            }
+            fin count = if owner.isValid then packMorphs(world,owner,gpu.scratch+320) else 0
+            if asset.expressionVertices > 0 then portraitUniforms(world,entity,gpu.scratch+176)
+            else azPokeF32(gpu.scratch,188,0.0)
+            azPokeF32(gpu.scratch,272,count as Double)
+            azPokeF32(gpu.scratch,276,asset.expressionVertices as Double)
+            send3(gpu.enc,sel("setVertexBytes:length:atIndex:"),gpu.scratch,288,5)
+            send3(gpu.enc,sel("setVertexBytes:length:atIndex:"),gpu.scratch+320,if count == 0 then 48 else (count as Long)*48,6)
+            fin expressions = if asset.expressionVertices > 0 then asset.paletteOffset+64 else 0
+            send3(gpu.enc,sel("setVertexBuffer:offset:atIndex:"),asset.mesh,expressions,7)
+            send3(gpu.enc, sel("setFragmentBytes:length:atIndex:"), gpu.scratch + 128, 144, 0)
             send2(gpu.enc, sel("setFragmentTexture:atIndex:"), asset.albedo, 0)
             send2(gpu.enc, sel("setFragmentTexture:atIndex:"), if asset.surface != 0 then asset.surface else asset.albedo, 1)
             send5(gpu.enc, sel("drawIndexedPrimitives:indexCount:indexType:indexBuffer:indexBufferOffset:"),
                 3, asset.indexCount as Long, 1, asset.mesh, asset.indexOffset)
+            if buffer != 0 then send0(buffer,sel("release"))
             endMeshCulling(gpu.enc)
             gpu.mode = -1
             gpu.meshPipeline = 0

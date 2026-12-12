@@ -9,6 +9,9 @@ import engine.io
 import engine.math
 import engine.scene
 
+@SceneEnum
+enum FoliageShape: Int { Grass(0) Fir(1) }
+
 inline fin grassFoliage: Int = 0
 inline fin firFoliage: Int = 1
 
@@ -59,8 +62,7 @@ pack ForestGrove derives Clone {
 pack FoliageType derives Clone {
     var enabled: Bool = true
     /** The plant drawn: grass tufts or fir trees. */
-    @Choice(options: "Grass|Fir")
-    var shape: Int = 0
+    var shape: FoliageShape = .Grass
     /** Multiplies the density the cover, strokes and groves ask for. */
     @Range(min: 0.0, max: 4.0, step: 0.05)
     var density: Double = 1.0
@@ -99,18 +101,18 @@ func foliageBudget(base: Int, distance: Double, reference: Double): Int {
 func defaultFoliageType(shape: Int, paint: FoliagePaint&): FoliageType {
     if shape == firFoliage {
         fin distance = foliageClamp(paint.treeDistance, 200.0, 20000.0)
-        return .(shape: firFoliage, viewDistance: distance, fade: 0.1, budget: foliageBudget(12000, distance, 2800.0),
+        return .(shape: .Fir, viewDistance: distance, fade: 0.1, budget: foliageBudget(12000, distance, 2800.0),
             maxSlope: 1.05, roadMargin: 4.0, tileSize: 140.0)
     }
     fin distance = foliageClamp(paint.grassDistance, 20.0, 600.0)
-    return .(shape: grassFoliage, viewDistance: distance, budget: foliageBudget(42000, distance, 84.0))
+    return .(shape: .Grass, viewDistance: distance, budget: foliageBudget(42000, distance, 84.0))
 }
 
 /** The type [shape] draws with in [world]: its first enabled Foliage Type, or [defaultFoliageType]. */
 func foliageTypeFor(world: World!, shape: Int, paint: FoliagePaint&): FoliageType {
     let types = ensureStorage<FoliageType>(world)
     for i: Int in 0..<storageLength<FoliageType>(types) {
-        if types.values[i].enabled && types.values[i].shape == shape && world.isAlive(storageEntityAt<FoliageType>(types, i)) {
+        if types.values[i].enabled && types.values[i].shape.value == shape && world.isAlive(storageEntityAt<FoliageType>(types, i)) {
             return types.values[i].clone()
         }
     }

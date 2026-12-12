@@ -35,6 +35,12 @@ import engine.math.mat
 import engine.scene
 import engine.scene.transforms
 
+@SceneEnum
+enum WindShape: Int { Sphere(0) Box(1) }
+
+@SceneEnum
+enum WindMode: Int { Directional(0) Outward(1) Inward(2) Vortex(3) }
+
 /**
  * The wind over the scene: how fast it blows, from which compass bearing (0
  * north, the world's -Z; 90 east, +X), how it gusts and wavers, and how loud
@@ -117,8 +123,7 @@ func sceneWind(world: World!, time: Double): Vec3 {
 pack WindZone derives Clone {
     var enabled: Bool = true
     /** Where it blows: inside a sphere of [radius], or inside a box of [size] turned with the entity. */
-    @Choice(options: "Sphere|Box")
-    var shape: Int = 0
+    var shape: WindShape = .Sphere
     @Range(min: 0.5, max: 5000.0, step: 0.5)
     var radius: Double = 20.0
     /** A box's full size along its own X, Y and Z, in metres. */
@@ -127,8 +132,7 @@ pack WindZone derives Clone {
     @Range(min: 0.0, max: 1.0, step: 0.01)
     var falloff: Double = 0.4
     /** How it blows: along [direction], out from its centre, in toward it, or around it (a vortex, anticlockwise from above). */
-    @Choice(options: "Directional|Outward|Inward|Vortex")
-    var mode: Int = 0
+    var mode: WindMode = .Directional
     /** Metres per second between gusts. */
     @Range(min: 0.0, max: 80.0, step: 0.1)
     var speed: Double = 8.0
@@ -200,16 +204,16 @@ func windZoneSample(world: World!, entity: Entity, zone: WindZone&, time: Double
     fin c = if across > 0.000001 then pose.m00 / across else 1.0
     fin s = if across > 0.000001 then pose.m20 / across else 0.0
     fin bearing = zone.direction * 0.017453292519943295
-    fin reach: Vec3 = if zone.shape == 1 then .(absValue(zone.size.x) * 0.5, absValue(zone.size.y) * 0.5, absValue(zone.size.z) * 0.5)
+    fin reach: Vec3 = if zone.shape == .Box then .(absValue(zone.size.x) * 0.5, absValue(zone.size.y) * 0.5, absValue(zone.size.z) * 0.5)
         else .(absValue(zone.radius), absValue(zone.radius), absValue(zone.radius))
     return .(
         center: .(pose.m03, pose.m13, pose.m23)
-        shape: zone.shape
+        shape: zone.shape.value
         reach: reach
         falloff: windClamp(zone.falloff, 0.0, 1.0)
         headingCos: c
         headingSin: s
-        mode: zone.mode
+        mode: zone.mode.value
         speed: zone.speed * windGust(zone.gusts, zone.gustFrequency, time, (entity.id as Double) * 0.37 + 5.0)
         towardX: -sin(bearing)
         towardZ: cos(bearing)

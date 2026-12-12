@@ -1,0 +1,65 @@
+module engine.lifeforge.ik
+
+import std.math
+import engine.ecs
+import engine.scene
+import engine.math
+import engine.physics.core
+
+/** Place on the end of a two-bone chain. The pole points towards the bend
+ * in the coordinate system of the upper bone's parent. */
+@Component
+@Inspectable(title: "Life Forge • Two-bone IK", category: "Animation", icon: "bone")
+pack LimbIK derives Clone {
+    var pole: Vec3 = .(0.0,0.0,1.0)
+}
+
+func limbNormal(axis: Vec3&): Vec3 {
+    fin seed = if absValue(axis.x) < 0.8 then Vec3(1.0,0.0,0.0) else Vec3(0.0,1.0,0.0)
+    return axis.cross(seed).normalized catch Vec3(0.0,0.0,1.0)
+}
+
+/** Shortest change of direction, preserving twist around the bone. */
+func limbSwing(from: Vec3&, to: Vec3&): Quat {
+    fin a = from.normalized catch vec3Zero()
+    fin b = to.normalized catch vec3Zero()
+    fin v = a.cross(b)
+    fin w = 1.0+a.dot(b)
+    if w < 1.0e-10 then return quatAxisAngle(limbNormal(a),3.141592653589793)
+    return quat(v.x,v.y,v.z,w).normalized
+}
+
+func lowerOffset(hinge: Transform&, tip: Transform&): Vec3 =
+    .(tip.translation.x*hinge.scale.x,tip.translation.y*hinge.scale.y,tip.translation.z*hinge.scale.z)
+
+/** End offset relative to the upper joint, in its parent's axes. */
+func limbOffset(upper: Transform&, hinge: Transform&, tip: Transform&): Vec3 {
+    fin local = hinge.translation.add(transformQuat(hinge.rotation).rotate(lowerOffset(hinge,tip)))
+    return transformQuat(upper.rotation).rotate(.(local.x*upper.scale.x,local.y*upper.scale.y,local.z*upper.scale.z))
+}
+
+/** Solve an offset from the upper joint. Clamp unreachable goals to the
+ * chain's reach. A nonuniform upper scale would shear the rotating lower
+ * segment, so leave that chain intact and report failure. */
+func solveLimb(upper: Transform!, hinge: Transform!, tip: Transform&, target: Vec3&, pole: Vec3&): Bool {
+    fin s = upper.scale.x
+    if s <= 0.000001 || absValue(upper.scale.y-s) > 0.000001 || absValue(upper.scale.z-s) > 0.000001 then return false
+    fin a = hinge.translation.length*s
+    fin b = lowerOffset(hinge,tip).length*s
+    if a < 0.00001 || b < 0.00001 then return false
+    fin start = transformQuat(upper.rotation)
+    fin lower = transformQuat(hinge.rotation)
+    fin first = start.rotate(hinge.translation)
+    fin axis = target.normalized catch first.scale(s/a)
+    fin d = realClampTo(target.length,absValue(a-b)+0.000001,a+b)
+    fin along = (a*a-b*b+d*d)/(2.0*d)
+    fin height = sqrt(realClampTo(a*a-along*along,0.0,a*a))
+    fin side = pole.subtract(axis.scale(axis.dot(pole))).normalized catch limbNormal(axis)
+    fin bend = axis.scale(along).add(side.scale(height))
+    fin next = limbSwing(first,bend).times(start).normalized
+    fin forearm = lower.rotate(lowerOffset(hinge,tip))
+    fin destination = next.conjugate().rotate(axis.scale(d).subtract(bend))
+    upper.rotation = transformDegrees(next)
+    hinge.rotation = transformDegrees(limbSwing(forearm,destination).times(lower).normalized)
+    return true
+}

@@ -33,7 +33,8 @@ import engine.audio.output
 //
 // Axes: +X right, +Y up, -Z forward, as in the rest of the Engine.
 
-enum VehicleKind { Car, Motorcycle }
+@SceneEnum
+enum VehicleKind: Int { Car(0) Bicycle(1) Motorcycle(2) Boat(3) Helicopter(4) Plane(5) }
 
 /** Vehicle tuning authored on a Player Start and copied to the spawned vehicle. */
 @Component
@@ -59,6 +60,19 @@ pack VehicleSetup derives Clone {
     var antiRollScale: Double = 1.0
     @Range(min: -0.1, max: 0.15, step: 0.01)
     var lowerCenterOfMass: Double = 0.0
+    /** Odd layouts use a single front wheel. Bikes always have two wheels. */
+    @Range(min: 3.0, max: 16.0, step: 1.0)
+    var wheels: Int = 4
+    @Range(min: 0.5, max: 2.0, step: 0.05)
+    var trackScale: Double = 1.0
+    @Range(min: 0.5, max: 4.0, step: 0.05)
+    var wheelbaseScale: Double = 1.0
+    @Range(min: 0.6, max: 2.0, step: 0.05)
+    var radiusScale: Double = 1.0
+    /** Used by standalone workshop vehicles in scenes without a landscape. */
+    var pedalDrive: Bool = false
+    var flatGround: Bool = false
+    var floorHeight: Double = 0.0
 }
 
 /** Geometry, mass, suspension, tyres and drivetrain. Metres, kilograms, newtons, seconds. */
@@ -299,9 +313,27 @@ pack DriveInput {
 func vehicleClamp(n: Double, lo: Double, hi: Double): Double = realMinOf(realMaxOf(n,lo),hi)
 func vehicleForward(yaw: Double): Vec3 = Vec3(-sin(yaw),0.0,-cos(yaw))
 
-func wheelX(config: VehicleSpec&, index: Int): Double = if index % 2 == 0 then -config.halfTrack else config.halfTrack
-func wheelZ(config: VehicleSpec&, index: Int): Double = if index < config.wheelCount / 2 then config.frontAxle else config.rearAxle
-func frontWheel(config: VehicleSpec&, index: Int): Bool = index < config.wheelCount / 2
+func frontCount(config: VehicleSpec&): Int = if config.wheelCount == 2 || config.wheelCount % 2 == 1 then 1 else 2
+func frontWheel(config: VehicleSpec&, index: Int): Bool = index < frontCount(config)
+
+func wheelX(config: VehicleSpec&, index: Int): Double {
+    if config.wheelCount == 2 || (index == 0 && frontCount(config) == 1) then return 0.0
+    return if (index + config.wheelCount) % 2 == 0 then -config.halfTrack else config.halfTrack
+}
+
+func wheelZ(config: VehicleSpec&, index: Int): Double {
+    if frontWheel(config,index) then return config.frontAxle
+    if config.wheelCount <= 4 then return config.rearAxle
+    fin rearPairs = (config.wheelCount-frontCount(config))/2
+    fin axle = (index-frontCount(config))/2 + 1
+    return config.frontAxle + (config.rearAxle-config.frontAxle)*(axle as Double)/(rearPairs as Double)
+}
+
+func oppositeWheel(config: VehicleSpec&, index: Int): Int {
+    fin x = wheelX(config,index)
+    if x == 0.0 then return index
+    return if x < 0.0 then index+1 else index-1
+}
 
 /** The suspension length at which the springs carry the body's weight. */
 func restingLength(config: VehicleSpec&): Double =
@@ -445,7 +477,7 @@ func antiLockTorque(available: Double, active: Bool, rolled: Double, vLong: Doub
 
 // ── Parts ───────────────────────────────────────────────────────────────
 
-func vehiclePart(world: World!, parent: Entity, position: Vec3, scale: Vec3, color: Rgba, shape: Int = 0,
+func vehiclePart(world: World!, parent: Entity, position: Vec3, scale: Vec3, color: Rgba, shape: MeshShape = .Cube,
                  rotation: Vec3 = .(0.0,0.0,0.0)): Entity {
     fin entity = world.spawn()
     world.setParent(entity, parent)
@@ -484,7 +516,7 @@ func vehicleLamp(world: World!, parent: Entity, position: Vec3, angle: Double, r
     fin entity = world.spawn()
     world.setParent(entity, parent)
     storageInsert<Transform>(ensureStorage(world), entity, .(translation: position, rotation: .(-4.0,0.0,0.0)))
-    storageInsert<Light3d>(ensureStorage<Light3d>(world), entity, Light3d(kind: 2, color: .(1.0,0.95,0.86,1.0),
+    storageInsert<Light3d>(ensureStorage<Light3d>(world), entity, Light3d(kind: .Spot, color: .(1.0,0.95,0.86,1.0),
         intensity: intensity, range: range, shadows: false, spotAngle: angle, spotSoftness: 0.35))
     storageInsert<Visibility>(ensureStorage(world), entity, .(visible: on))
     return entity
@@ -551,13 +583,13 @@ func addVehicleVisuals(world: World!, entity: Entity, state: Vehicle!, config: V
         state.parts.add(vehicleLamp(world,head,.(0.0,0.08,-0.38),16.0,65.0,120.0,lights.on))
         lights.lamps.add(state.parts[state.parts.size-1])
         fin fork: Rgba = .(0.75,0.52,0.24,1.0)
-        state.parts.add(vehiclePart(world,head,.(-0.102,-0.11,0.02),.(0.048,0.50,0.048),fork,2))
-        state.parts.add(vehiclePart(world,head,.(0.102,-0.11,0.02),.(0.048,0.50,0.048),fork,2))
-        state.parts.add(vehiclePart(world,state.parts[0],.(-0.10,0.22,0.0),.(0.046,0.41,0.046),metal,2))
-        state.parts.add(vehiclePart(world,state.parts[0],.(0.10,0.22,0.0),.(0.046,0.41,0.046),metal,2))
+        state.parts.add(vehiclePart(world,head,.(-0.102,-0.11,0.02),.(0.048,0.50,0.048),fork,.Cylinder))
+        state.parts.add(vehiclePart(world,head,.(0.102,-0.11,0.02),.(0.048,0.50,0.048),fork,.Cylinder))
+        state.parts.add(vehiclePart(world,state.parts[0],.(-0.10,0.22,0.0),.(0.046,0.41,0.046),metal,.Cylinder))
+        state.parts.add(vehiclePart(world,state.parts[0],.(0.10,0.22,0.0),.(0.046,0.41,0.046),metal,.Cylinder))
         state.parts.add(riderPart(world,state.parts[0],.(0.0,0.28,0.015),.(0.20,0.09,0.36),paint))
         state.parts.add(vehiclePart(world,state.parts[1],.(0.11,0.07,-0.36),.(0.11,0.07,0.70),dark))
-        state.parts.add(vehiclePart(world,entity,.(0.16,-0.18,0.36),.(0.16,0.14,0.48),metal,0,.(-12.0,0.0,0.0)))
+        state.parts.add(vehiclePart(world,entity,.(0.16,-0.18,0.36),.(0.16,0.14,0.48),metal,.Cube,.(-12.0,0.0,0.0)))
         // Tucked riding position follows the bike's interpolated lean.
         fin jacket: Rgba = .(0.107,0.128,0.163,1.0)
         state.parts.add(riderPart(world,entity,.(0.0,0.60,0.06),.(0.36,0.42,0.27),jacket,.(34.0,0.0,0.0)))
@@ -648,14 +680,49 @@ func configuredVehicle(world: World!, entity: Entity, kind: VehicleKind): Vehicl
         tuning.centerOfMassDrop += drop
         tuning.mountHeight += drop
     }
+    if kind == .Car {
+        tuning.wheelCount = if setup.wheels < 3 then 3 else if setup.wheels > 16 then 16 else setup.wheels
+        tuning.halfTrack *= vehicleClamp(setup.trackScale,0.5,2.0)
+        tuning.bodyHalfWidth *= vehicleClamp(setup.trackScale,0.5,2.0)
+        // Keep total spring and damping rates independent of contact count.
+        fin share = 4.0/(tuning.wheelCount as Double)
+        tuning.spring *= share
+        tuning.bump *= share
+        tuning.rebound *= share
+        tuning.antiRollRear *= share
+    }
+    if kind == .Motorcycle && setup.pedalDrive {
+        // Rider plus frame. Preserve static sag and damping ratio.
+        fin weight = 88.0/tuning.mass
+        tuning.inertia = tuning.inertia.scale(weight)
+        tuning.mass = 88.0
+        tuning.spring *= weight
+        tuning.bump *= weight
+        tuning.rebound *= weight
+        tuning.frontDrive = 0.0
+        tuning.tireWidth = 0.065
+        tuning.wheelInertia = 0.12
+        tuning.drag = 0.5
+        tuning.rolling = 0.006
+    }
+    tuning.wheelRadius *= vehicleClamp(setup.radiusScale,0.6,2.0)
+    fin length = realMaxOf(vehicleClamp(setup.wheelbaseScale,0.5,4.0),
+        (if kind == .Car then ((tuning.wheelCount/2-1) as Double) else 1.0)*2.2*tuning.wheelRadius/(tuning.rearAxle-tuning.frontAxle))
+    tuning.frontAxle *= length
+    tuning.rearAxle *= length
+    tuning.bodyHalfLength *= length
+    tuning.inertia.x *= length*length
+    tuning.inertia.y *= length*length
     tuning.tireGrip *= vehicleClamp(setup.gripScale,0.25,2.0)
     tuning.brakeFront *= brakes
     tuning.brakeRear *= brakes
     return take tuning
 }
 
+/** Existing road-vehicle swap. Other chassis need a new buildVehicle assembly. */
 func setVehicleKind(world: World!, entity: Entity, kind: VehicleKind) {
-    if !world.isAlive(entity) then return
+    if kind != .Car && kind != .Motorcycle then return
+    if !world.isAlive(entity) || !storageHas<Vehicle>(ensureStorage(world),entity) then return
     var vehicle = storageGet<Vehicle>(ensureStorage(world),entity).clone()
     fin previous = configuredVehicle(world,entity,if vehicle.motorcycle then .Motorcycle else .Car)
     fin previousRpm = vehicle.rpm
@@ -929,6 +996,8 @@ func integrateVehicleStep(world: World!, entity: Entity, ground: Array<Collision
     if holding then brake = 1.0
 
     // ── Suspension ──
+    fin setup = storageGetOrDefault<VehicleSetup>(ensureStorage(world),entity,.())
+    fin flat = ground.size == 0 && setup.flatGround
     var contacts: Array<WheelContact> = []
     var i = 0
     vehicle.grounded = 0
@@ -958,7 +1027,14 @@ func integrateVehicleStep(world: World!, entity: Entity, ground: Array<Collision
             }
         }
         vehicle.wheels[i].steer = angle
-        fin hit = landscapeWheel(ground,mount,down,heading,config.wheelRadius,config.restLength)
+        var hit = landscapeWheel(ground,mount,down,heading,config.wheelRadius,config.restLength)
+        if flat && down.y < -0.01 {
+            fin reach = (mount.y-setup.floorHeight-config.wheelRadius)/(-down.y)
+            if reach <= config.restLength {
+                fin point = mount.add(down.scale(reach))
+                hit = .(hit: true,t: realMaxOf(0.0,reach),grip: 1.0,px: point.x,py: setup.floorHeight,pz: point.z)
+            }
+        }
         fin length = if hit.hit then hit.t else config.restLength
         vehicle.wheels[i].contact = hit.hit
         vehicle.wheels[i].length = length
@@ -976,7 +1052,7 @@ func integrateVehicleStep(world: World!, entity: Entity, ground: Array<Collision
             if length < config.bumpLength then force += config.spring*8.0*(config.bumpLength-length)
             // An anti-roll bar pushes the more compressed side up and the other down.
             if config.halfTrack > 0.0 {
-                fin other = if i % 2 == 0 then i+1 else i-1
+                fin other = oppositeWheel(config,i)
                 fin bar = if frontWheel(config,i) then config.antiRollFront else config.antiRollRear
                 force += bar*(vehicle.wheels[other].length-length)
             }
@@ -1068,10 +1144,16 @@ func integrateVehicleStep(world: World!, entity: Entity, ground: Array<Collision
     vehicle.load = if making > 0.0 then making/realMaxOf(curveTorque(train,vehicle.rpm),1.0) else 0.0
     vehicle.throttle = pedal
     var totalTorque = making*overall*train.efficiency*config.engineGain
+    // A bicycle freewheels. Limit launch force and cap pedalling at 320 W.
+    fin cycling = setup.pedalDrive && vehicle.motorcycle
+    if cycling {
+        totalTorque = realMaxOf(0.0,input.throttle)*config.wheelRadius*realMinOf(155.0,320.0/realMaxOf(1.0,forwardSpeed))
+        if input.throttle < 0.0 then brake = -input.throttle
+    }
     // A closed throttle in gear drags the driven wheels through the gearbox.
-    fin engineDrag = if engaged && pedal <= 0.0 then -engineTorque(train,vehicle.rpm,0.0)*absReal(overall) else 0.0
+    fin engineDrag = if !cycling && engaged && pedal <= 0.0 then -engineTorque(train,vehicle.rpm,0.0)*absReal(overall) else 0.0
     // With the clutch closed the wheels turn the engine too.
-    fin engineInertia = if engaged then train.inertia*overall*overall else 0.0
+    fin engineInertia = if !cycling && engaged then train.inertia*overall*overall else 0.0
     // Anti-wheelie, as a superbike's electronics: the rear tyre may push only
     // as hard as leaves a fifth of the bike's weight on the front, the force
     // at which weight transfer (push x centre height) equals the front's
@@ -1093,11 +1175,12 @@ func integrateVehicleStep(world: World!, entity: Entity, ground: Array<Collision
         i = if vehicle.steps % 2 == 0 then order else config.wheelCount-1-order
         fin front = frontWheel(config,i)
         fin axleShare = if front then config.frontDrive else 1.0-config.frontDrive
-        fin perAxle = (config.wheelCount/2) as Double
+        fin perAxle = (if front then frontCount(config) else config.wheelCount-frontCount(config)) as Double
         fin driveTorque = totalTorque*axleShare/perAxle
         fin handbraked = input.brake && !front
-        var brakeTorque = brake*(if front then config.brakeFront else config.brakeRear)
-        if handbraked then brakeTorque += config.handbrake
+        fin brakeShare = (if config.lean then 1.0 else 2.0)/perAxle
+        var brakeTorque = brake*brakeShare*(if front then config.brakeFront else config.brakeRear)
+        if handbraked then brakeTorque += config.handbrake*brakeShare
         if i == stabilityWheel then brakeTorque += stabilityTorque
         // Engine braking on driven wheels when the throttle is off, through the gear.
         if axleShare > 0.0 then brakeTorque += engineDrag*axleShare/perAxle
@@ -1211,7 +1294,7 @@ func integrateVehicleStep(world: World!, entity: Entity, ground: Array<Collision
         var point = 0
         while point < bodyPointCount {
             fin arm = q.rotate(bodyPoint(config,point))
-            fin contact = landscapePenetration(ground,position.add(arm))
+            fin contact = if flat then LandscapeContact(setup.floorHeight-position.y-arm.y,0.0,1.0,0.0,1.0) else landscapePenetration(ground,position.add(arm))
             if contact.depth > 0.0 {
                 fin normal: Vec3 = .(contact.nx,contact.ny,contact.nz)
                 fin approach = pointVelocity(motion,arm).dot(normal)
@@ -1303,7 +1386,7 @@ func integrateVehicleStep(world: World!, entity: Entity, ground: Array<Collision
     fin chassisOffset = drawn.rotate(.(0.0,config.centerOfMassDrop,0.0))
     fin drawnPosition = position.add(chassisOffset)
     i = 0
-    while i < config.wheelCount {
+    while i < config.wheelCount && vehicle.parts.size >= 2*config.wheelCount {
         fin centre = position.add(q.rotate(.(wheelX(config,i),config.mountHeight,wheelZ(config,i)))).add(down.scale(vehicle.wheels[i].length))
         fin local = drawn.conjugate().rotate(centre.subtract(drawnPosition))
         storageInsert<Transform>(ensureStorage<Transform>(world),vehicle.parts[i],
